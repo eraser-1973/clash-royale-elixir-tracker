@@ -136,6 +136,15 @@ def test_canonical_hash_rejects_enum_values_and_keys(mapping):
         canonical_hash(mapping)
 
 
+@pytest.mark.parametrize(
+    "enum_key",
+    [CardType.TROOP, RegenerationModel.CONTINUOUS_RATE],
+)
+def test_canonical_hash_rejects_str_backed_enum_keys(enum_key):
+    with pytest.raises(ValueError, match="string object keys"):
+        canonical_hash({enum_key: "value"})
+
+
 def test_card_config_rejects_boolean_schema_version():
     with pytest.raises(ValueError, match="schema_version"):
         validate_card_catalog({"schema_version": True, "cards": []})

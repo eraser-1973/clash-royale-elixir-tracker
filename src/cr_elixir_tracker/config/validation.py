@@ -39,7 +39,7 @@ def _validated_json_value(value: object) -> object:
     if isinstance(value, Mapping):
         normalized: dict[str, object] = {}
         for key, nested in value.items():
-            if not isinstance(key, str):
+            if type(key) is not str:
                 raise ValueError("canonical configuration requires string object keys")
             normalized[key] = _validated_json_value(nested)
         return normalized
