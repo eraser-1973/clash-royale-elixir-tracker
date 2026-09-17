@@ -23,6 +23,8 @@ class ObservedMatchInterval:
     end_ns: int
 
     def __post_init__(self) -> None:
+        _require_integer(self.start_ns, "start_ns")
+        _require_integer(self.end_ns, "end_ns")
         if self.end_ns <= self.start_ns:
             raise ValueError("observed interval must be non-empty")
 
@@ -80,6 +82,7 @@ def interval_residual(
     predicted_match_ns: int, interval: ObservedMatchInterval
 ) -> int:
     """Return signed distance to an observed half-open interval."""
+    _require_integer(predicted_match_ns, "predicted_match_ns")
     if predicted_match_ns < interval.start_ns:
         return interval.start_ns - predicted_match_ns
     if predicted_match_ns >= interval.end_ns:

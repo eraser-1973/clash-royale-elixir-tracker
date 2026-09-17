@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
+from math import isfinite
 
 from cr_elixir_tracker.domain.ids import ClockDecisionId, ClockObservationId
 
@@ -95,6 +96,23 @@ class OcrObservationFact:
     confidence: float
     phase_hint: str | None = None
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.observation_id, ClockObservationId):
+            raise TypeError("observation_id must be a ClockObservationId")
+        _require_integer(self.captured_monotonic_ns, "captured_monotonic_ns")
+        if self.captured_monotonic_ns < 0:
+            raise ValueError("captured_monotonic_ns must be non-negative")
+        if self.displayed_seconds is not None:
+            _require_integer(self.displayed_seconds, "displayed_seconds")
+            if self.displayed_seconds < 0:
+                raise ValueError("displayed_seconds must be non-negative")
+        if type(self.confidence) not in (int, float):
+            raise TypeError("confidence must be a finite number")
+        if not isfinite(self.confidence) or not 0 <= self.confidence <= 1:
+            raise ValueError("confidence must be finite and between zero and one")
+        if self.phase_hint is not None and type(self.phase_hint) is not str:
+            raise TypeError("phase_hint must be a string or None")
+
 
 class TimeSyncDisposition(str, Enum):
     """Stable outcomes that the synchronization policy may record."""
@@ -118,3 +136,25 @@ class TimeSyncDecisionFact:
     previous_clock_revision: int
     resulting_clock_revision: int
     resulting_clock_state: ClockModelState
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.decision_id, ClockDecisionId):
+            raise TypeError("decision_id must be a ClockDecisionId")
+        if not isinstance(self.observation_id, ClockObservationId):
+            raise TypeError("observation_id must be a ClockObservationId")
+        if not isinstance(self.disposition, TimeSyncDisposition):
+            raise TypeError("disposition must be a TimeSyncDisposition")
+        if type(self.reason) is not str:
+            raise TypeError("reason must be a string")
+        for name in (
+            "residual_ns",
+            "requested_correction_ns",
+            "applied_correction_ns",
+            "previous_clock_revision",
+            "resulting_clock_revision",
+        ):
+            _require_integer(getattr(self, name), name)
+        if self.previous_clock_revision < 0 or self.resulting_clock_revision < 0:
+            raise ValueError("clock revisions must be non-negative")
+        if not isinstance(self.resulting_clock_state, ClockModelState):
+            raise TypeError("resulting_clock_state must be a ClockModelState")
