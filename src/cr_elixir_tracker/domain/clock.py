@@ -316,6 +316,8 @@ def _slew_clock(
     model: ClockModelState, update_ns: int, correction_ns: int, duration_ns: int
 ) -> ClockModelState:
     """Replace future schedule, preserving all projections through update_ns."""
+    if correction_ns == -1 and _single_tick_slip_is_already_scheduled(model, update_ns):
+        return model
     history = tuple(
         segment for segment in model.segments
         if segment.monotonic_anchor_ns < update_ns
@@ -328,6 +330,35 @@ def _slew_clock(
     if result.project(update_ns + 1) < result.project(update_ns):
         raise AssertionError("slew projection must never decrease")
     return result
+
+
+def _single_tick_slip_is_already_scheduled(
+    model: ClockModelState, update_ns: int
+) -> bool:
+    """Prove a -1 correction would preserve the entire integer projection.
+
+    A -1 slew of duration D > 1 projects every integer x >= 1 after its
+    anchor as anchor_match + x - 1, including after its unit-rate return.
+    On an existing slowdown, project(t) - t is nonincreasing. If its next
+    tick already loses one and has the final unit tail's offset, that offset
+    must remain constant thereafter. These conditions prove equality without
+    enumerating ticks or treating equivalent segment structures as different.
+    """
+    if len(model.segments) < 2:
+        return False
+    active, tail = model.segments[-2:]
+    if not (
+        active.monotonic_anchor_ns <= update_ns < tail.monotonic_anchor_ns
+        and active.rate_numerator < active.rate_denominator
+        and tail.rate_numerator == tail.rate_denominator
+    ):
+        return False
+    current_match_ns = model.project(update_ns)
+    return (
+        model.project(update_ns + 1) == current_match_ns
+        and tail.match_anchor_ns - tail.monotonic_anchor_ns
+        == current_match_ns - update_ns - 1
+    )
 
 
 __all__ = [

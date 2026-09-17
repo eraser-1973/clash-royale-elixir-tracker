@@ -327,6 +327,70 @@ def test_zero_correction_during_slew_preserves_pending_return_to_normal(config):
     assert result.sync_state.last_accepted_observation_capture_time == 3_000
 
 
+def test_equivalent_integer_slew_does_not_advance_clock_revision_or_update_time(config):
+    config = replace(config, tracking_consensus_count=1)
+    _, initial, result = observe_sequence(config, [
+        observation(1_002, 0), observation(2_002, 1), observation(4_002, 3),
+    ])
+    assert initial.decision.applied_correction_ns == -2
+    assert initial.sync_state.clock_revision == 1
+    assert initial.sync_state.last_clock_update_monotonic_ns == 2_002
+    assert result.decision.requested_correction_ns == -1
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.sync_state.clock_revision == 1
+    assert result.sync_state.last_clock_update_monotonic_ns == 2_002
+    assert result.decision.previous_clock_revision == result.decision.resulting_clock_revision == 1
+    assert result.sync_state.last_accepted_observation_capture_time == 4_002
+    assert result.sync_state.last_success_monotonic_ns == 4_002
+    assert result.resulting_clock_state == initial.resulting_clock_state
+    assert [result.resulting_clock_state.project(time) for time in
+            (4_001, 4_002, 4_003, 6_002, 8_002, 10**18)] == [
+        4_000, 4_001, 4_001, 6_000, 8_000, 10**18 - 2,
+    ]
+
+
+@pytest.mark.parametrize("initial_offset, max_correction, capture, expected_next", [
+    (3, 2_000, 4_003, 4_001),
+    (4, 1, 4_004, 4_002),
+])
+def test_one_nanosecond_replacement_is_not_skipped_when_future_mapping_differs(
+    config, initial_offset, max_correction, capture, expected_next,
+):
+    initial = observe_sequence(config, [
+        observation(1_000 + initial_offset, 0),
+        observation(2_000 + initial_offset, 1),
+    ])[-1]
+    original = initial.resulting_clock_state
+    result = TimeSynchronizer().observe(
+        original, initial.sync_state, observation(capture, 3),
+        replace(config, tracking_consensus_count=1, max_correction_ns=max_correction),
+    )
+    assert result.decision.applied_correction_ns == -1
+    assert result.sync_state.clock_revision == 2
+    assert result.sync_state.last_clock_update_monotonic_ns == capture
+    assert result.resulting_clock_state.project(capture + 1) == expected_next
+    if initial_offset == 3:
+        # The ultimate offset is equal, but the old next tick does not slip.
+        assert original.project(capture + 1) == 4_002
+    else:
+        # The old next tick slips, but it still has another correction pending.
+        assert result.resulting_clock_state.project(10_000) == 9_997
+        assert original.project(10_000) == 9_996
+
+
+def test_equivalent_slew_check_handles_huge_duration_without_tick_enumeration(config):
+    config = replace(config, tracking_consensus_count=1, slew_duration_ns=4_000_000_000_000_000_000)
+    _, initial, result = observe_sequence(config, [
+        observation(1_002, 0), observation(2_002, 1),
+        observation(2_000_000_000_000_002_002, 2_000_000_000_000_001),
+    ])
+    assert result.decision.requested_correction_ns == -1
+    assert result.sync_state.clock_revision == 1
+    assert result.sync_state.last_clock_update_monotonic_ns == 2_002
+    assert result.resulting_clock_state == initial.resulting_clock_state
+    assert result.resulting_clock_state.project(10**20) == 10**20 - 2
+
+
 def test_ocr_disappearance_requires_no_clock_mutation(config):
     result = acquired(config)
     model = result.resulting_clock_state
