@@ -1,6 +1,9 @@
 """Immutable, continuous mappings from monotonic time to match time."""
 
 from dataclasses import dataclass
+from enum import Enum
+
+from cr_elixir_tracker.domain.ids import ClockDecisionId, ClockObservationId
 
 
 def _require_integer(value: int, name: str) -> None:
@@ -80,3 +83,38 @@ class ClockModelState:
             update_ns, self.project(update_ns), rate_numerator, rate_denominator
         )
         return ClockModelState((*self.segments, segment))
+
+
+@dataclass(frozen=True, slots=True)
+class OcrObservationFact:
+    """Raw timer observation without an asserted effective match time."""
+
+    observation_id: ClockObservationId
+    captured_monotonic_ns: int
+    displayed_seconds: int | None
+    confidence: float
+    phase_hint: str | None = None
+
+
+class TimeSyncDisposition(str, Enum):
+    """Stable outcomes that the synchronization policy may record."""
+
+    ACCEPT = "accept"
+    ACCEPT_WITH_LIMIT = "accept_with_limit"
+    REJECT = "reject"
+
+
+@dataclass(frozen=True, slots=True)
+class TimeSyncDecisionFact:
+    """Immutable synchronization decision with its complete resulting state."""
+
+    decision_id: ClockDecisionId
+    observation_id: ClockObservationId
+    disposition: TimeSyncDisposition
+    reason: str
+    residual_ns: int
+    requested_correction_ns: int
+    applied_correction_ns: int
+    previous_clock_revision: int
+    resulting_clock_revision: int
+    resulting_clock_state: ClockModelState
