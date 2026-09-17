@@ -1,0 +1,82 @@
+"""Immutable, continuous mappings from monotonic time to match time."""
+
+from dataclasses import dataclass
+
+
+def _require_integer(value: int, name: str) -> None:
+    if type(value) is not int:
+        raise TypeError(f"{name} must be an integer")
+
+
+@dataclass(frozen=True, slots=True)
+class ClockSegment:
+    """A positive rational rate, active until the next segment's anchor."""
+
+    monotonic_anchor_ns: int
+    match_anchor_ns: int
+    rate_numerator: int
+    rate_denominator: int
+
+    def __post_init__(self) -> None:
+        for name in (
+            "monotonic_anchor_ns", "match_anchor_ns",
+            "rate_numerator", "rate_denominator",
+        ):
+            _require_integer(getattr(self, name), name)
+        if self.rate_numerator <= 0 or self.rate_denominator <= 0:
+            raise ValueError("rate numerator and denominator must be positive")
+
+
+def _project_segment(segment: ClockSegment, monotonic_ns: int) -> int:
+    return segment.match_anchor_ns + (
+        (monotonic_ns - segment.monotonic_anchor_ns)
+        * segment.rate_numerator
+        // segment.rate_denominator
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ClockModelState:
+    """Ordered half-open segments with exactly continuous integer anchors."""
+
+    segments: tuple[ClockSegment, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "segments", tuple(self.segments))
+        if not self.segments:
+            raise ValueError("at least one clock segment is required")
+        if any(not isinstance(segment, ClockSegment) for segment in self.segments):
+            raise TypeError("segments must contain ClockSegment values")
+        for previous, current in zip(self.segments, self.segments[1:]):
+            if current.monotonic_anchor_ns <= previous.monotonic_anchor_ns:
+                raise ValueError("segment anchors must be strictly increasing")
+            if current.match_anchor_ns != _project_segment(
+                previous, current.monotonic_anchor_ns
+            ):
+                raise ValueError("segment mappings must be continuous")
+
+    @classmethod
+    def initial(cls, started_at_monotonic_ns: int) -> "ClockModelState":
+        return cls((ClockSegment(started_at_monotonic_ns, 0, 1, 1),))
+
+    def project(self, monotonic_ns: int) -> int:
+        """Project using integer floor division; reject time before the start."""
+        _require_integer(monotonic_ns, "monotonic_ns")
+        if monotonic_ns < self.segments[0].monotonic_anchor_ns:
+            raise ValueError("cannot project before the first segment anchor")
+        for segment in reversed(self.segments):
+            if monotonic_ns >= segment.monotonic_anchor_ns:
+                return _project_segment(segment, monotonic_ns)
+        raise AssertionError("validated clock must have an active segment")
+
+    def append_continuous_segment(
+        self, update_ns: int, rate_numerator: int, rate_denominator: int
+    ) -> "ClockModelState":
+        """Return a new clock preserving the old projection at the new anchor."""
+        _require_integer(update_ns, "update_ns")
+        if update_ns <= self.segments[-1].monotonic_anchor_ns:
+            raise ValueError("segment anchors must be strictly increasing")
+        segment = ClockSegment(
+            update_ns, self.project(update_ns), rate_numerator, rate_denominator
+        )
+        return ClockModelState((*self.segments, segment))
