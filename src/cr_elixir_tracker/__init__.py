@@ -1,0 +1,1 @@
+"""Clash Royale elixir tracker."""
