@@ -1,0 +1,9 @@
+.worktrees/
+__pycache__/
+.pytest_cache/
+.coverage
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
