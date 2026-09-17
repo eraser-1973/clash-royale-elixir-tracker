@@ -1,9 +1,11 @@
 from dataclasses import FrozenInstanceError
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from cr_elixir_tracker.domain.clock_facts import ClockModelState, ClockSegment
+from cr_elixir_tracker.domain.serialization import clock_state_from_dict, clock_state_to_dict
 
 
 def test_new_segment_is_continuous_and_projection_never_decreases():
@@ -140,3 +142,98 @@ def test_append_requires_integer_anchor(invalid):
 def test_initial_requires_integer_anchor(invalid):
     with pytest.raises(TypeError, match="integer"):
         ClockModelState.initial(invalid)
+
+
+def test_clock_state_schema_one_uses_ordered_integer_segments():
+    state = ClockModelState((
+        ClockSegment(1_000, 0, 1, 1),
+        ClockSegment(2_000, 1_000, 3, 2),
+    ))
+
+    assert clock_state_to_dict(state) == {
+        "schema_version": 1,
+        "segments": [
+            {
+                "monotonic_anchor_ns": 1_000,
+                "match_anchor_ns": 0,
+                "rate_numerator": 1,
+                "rate_denominator": 1,
+            },
+            {
+                "monotonic_anchor_ns": 2_000,
+                "match_anchor_ns": 1_000,
+                "rate_numerator": 3,
+                "rate_denominator": 2,
+            },
+        ],
+    }
+
+
+def test_clock_state_serialization_has_byte_identical_canonical_json():
+    state = ClockModelState.initial(10_000).append_continuous_segment(11_000, 3, 2)
+
+    encoded = [
+        json.dumps(
+            clock_state_to_dict(state), sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        for _ in range(2)
+    ]
+
+    assert encoded == [
+        b'{"schema_version":1,"segments":[{"match_anchor_ns":0,"monotonic_anchor_ns":10000,"rate_denominator":1,"rate_numerator":1},{"match_anchor_ns":1000,"monotonic_anchor_ns":11000,"rate_denominator":2,"rate_numerator":3}]}',
+        b'{"schema_version":1,"segments":[{"match_anchor_ns":0,"monotonic_anchor_ns":10000,"rate_denominator":1,"rate_numerator":1},{"match_anchor_ns":1000,"monotonic_anchor_ns":11000,"rate_denominator":2,"rate_numerator":3}]}',
+    ]
+
+
+@pytest.mark.parametrize(
+    "data, error, match",
+    [
+        ({"segments": []}, ValueError, "missing required"),
+        ({"schema_version": 2, "segments": []}, ValueError, "schema_version"),
+        ({"schema_version": True, "segments": []}, ValueError, "schema_version"),
+        ({"schema_version": 1, "segments": {}}, TypeError, "segments"),
+        (
+            {"schema_version": 1, "segments": [{"monotonic_anchor_ns": 0}]},
+            ValueError,
+            "missing required",
+        ),
+        (
+            {
+                "schema_version": 1,
+                "segments": [
+                    {
+                        "monotonic_anchor_ns": 0,
+                        "match_anchor_ns": 0,
+                        "rate_numerator": 1.0,
+                        "rate_denominator": 1,
+                    }
+                ],
+            },
+            TypeError,
+            "integer",
+        ),
+    ],
+)
+def test_clock_state_schema_rejects_missing_or_malformed_data(data, error, match):
+    with pytest.raises(error, match=match):
+        clock_state_from_dict(data)
+
+
+@pytest.mark.parametrize("field", [
+    "monotonic_anchor_ns",
+    "match_anchor_ns",
+    "rate_numerator",
+    "rate_denominator",
+])
+@pytest.mark.parametrize("invalid", [True, 1.0])
+def test_clock_state_schema_rejects_boolean_and_float_segment_integers(field, invalid):
+    segment = {
+        "monotonic_anchor_ns": 0,
+        "match_anchor_ns": 0,
+        "rate_numerator": 1,
+        "rate_denominator": 1,
+    }
+    segment[field] = invalid
+
+    with pytest.raises(TypeError, match="integer"):
+        clock_state_from_dict({"schema_version": 1, "segments": [segment]})

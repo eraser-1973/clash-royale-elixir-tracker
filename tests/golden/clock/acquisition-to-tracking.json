@@ -1,0 +1,178 @@
+{
+  "initial_clock_state": {
+    "schema_version": 1,
+    "segments": [
+      {
+        "monotonic_anchor_ns": 0,
+        "match_anchor_ns": 0,
+        "rate_numerator": 1,
+        "rate_denominator": 1
+      }
+    ]
+  },
+  "synchronizer_config": {
+    "timer_convention": {
+      "origin_match_ns": 0,
+      "direction": "count_up",
+      "second_bucket_ns": 1000
+    },
+    "confidence_floor": 0.8,
+    "acquisition_residual_limit_ns": 6000,
+    "tracking_residual_limit_ns": 1500,
+    "acquisition_consensus_count": 3,
+    "tracking_consensus_count": 2,
+    "acquisition_residual_spread_ns": 1000,
+    "tracking_residual_spread_ns": 1000,
+    "deadband_ns": 0,
+    "hard_outlier_ns": 10000,
+    "max_correction_ns": 2000,
+    "slew_duration_ns": 4000,
+    "stability_count": 1,
+    "allowed_phase_hints": ["normal", "double", "triple"]
+  },
+  "snapshots": [
+    {
+      "phase": "acquisition",
+      "observation": {
+        "observation_id": "fb7d8e61-a8c1-5ef6-91f6-ee63ed03bb17",
+        "captured_monotonic_ns": 1000,
+        "displayed_seconds": 2,
+        "confidence": 1.0,
+        "phase_hint": "normal"
+      },
+      "decision": {
+        "decision_id": "c568d377-9684-50f6-9401-16bae0102713",
+        "disposition": "reject",
+        "reason": "REJECT_INSUFFICIENT_CONSENSUS",
+        "previous_clock_revision": 0,
+        "resulting_clock_revision": 0
+      },
+      "clock_revision": 0,
+      "resulting_clock_state": {
+        "schema_version": 1,
+        "segments": [{"monotonic_anchor_ns": 0, "match_anchor_ns": 0, "rate_numerator": 1, "rate_denominator": 1}]
+      },
+      "projection_times_ns": [0, 1000, 3000],
+      "projected_match_times_ns": [0, 1000, 3000]
+    },
+    {
+      "phase": "acquisition",
+      "observation": {
+        "observation_id": "cb5da20f-c696-58c5-9b7c-c7c23ec7e1fc",
+        "captured_monotonic_ns": 2000,
+        "displayed_seconds": 3,
+        "confidence": 1.0,
+        "phase_hint": "normal"
+      },
+      "decision": {
+        "decision_id": "87087ba0-0388-5b41-addd-559a25c3550f",
+        "disposition": "reject",
+        "reason": "REJECT_INSUFFICIENT_CONSENSUS",
+        "previous_clock_revision": 0,
+        "resulting_clock_revision": 0
+      },
+      "clock_revision": 0,
+      "resulting_clock_state": {
+        "schema_version": 1,
+        "segments": [{"monotonic_anchor_ns": 0, "match_anchor_ns": 0, "rate_numerator": 1, "rate_denominator": 1}]
+      },
+      "projection_times_ns": [0, 2000, 3000],
+      "projected_match_times_ns": [0, 2000, 3000]
+    },
+    {
+      "phase": "acquisition",
+      "observation": {
+        "observation_id": "518ff099-e17c-55ac-bc93-c09ea627dec4",
+        "captured_monotonic_ns": 3000,
+        "displayed_seconds": 4,
+        "confidence": 1.0,
+        "phase_hint": "normal"
+      },
+      "decision": {
+        "decision_id": "48d689c1-94d9-5d71-bcc6-a1034c6e5433",
+        "disposition": "accept",
+        "reason": "ACCEPT",
+        "previous_clock_revision": 0,
+        "resulting_clock_revision": 1
+      },
+      "clock_revision": 1,
+      "resulting_clock_state": {
+        "schema_version": 1,
+        "segments": [
+          {"monotonic_anchor_ns": 0, "match_anchor_ns": 0, "rate_numerator": 1, "rate_denominator": 1},
+          {"monotonic_anchor_ns": 3000, "match_anchor_ns": 3000, "rate_numerator": 5000, "rate_denominator": 4000},
+          {"monotonic_anchor_ns": 7000, "match_anchor_ns": 8000, "rate_numerator": 1, "rate_denominator": 1}
+        ]
+      },
+      "projection_times_ns": [3000, 4000, 7000, 8000],
+      "projected_match_times_ns": [3000, 4250, 8000, 9000]
+    },
+    {
+      "phase": "tracking",
+      "observation": {
+        "observation_id": "a2f8d91c-bb3c-5752-824b-365569ab929a",
+        "captured_monotonic_ns": 4000,
+        "displayed_seconds": 5,
+        "confidence": 1.0,
+        "phase_hint": "normal"
+      },
+      "decision": {
+        "decision_id": "dca70896-592f-5fd3-b534-7db30e669750",
+        "disposition": "reject",
+        "reason": "REJECT_INSUFFICIENT_CONSENSUS",
+        "previous_clock_revision": 1,
+        "resulting_clock_revision": 1
+      },
+      "clock_revision": 1,
+      "resulting_clock_state": {
+        "schema_version": 1,
+        "segments": [
+          {"monotonic_anchor_ns": 0, "match_anchor_ns": 0, "rate_numerator": 1, "rate_denominator": 1},
+          {"monotonic_anchor_ns": 3000, "match_anchor_ns": 3000, "rate_numerator": 5000, "rate_denominator": 4000},
+          {"monotonic_anchor_ns": 7000, "match_anchor_ns": 8000, "rate_numerator": 1, "rate_denominator": 1}
+        ]
+      },
+      "projection_times_ns": [3000, 4000, 7000, 8000],
+      "projected_match_times_ns": [3000, 4250, 8000, 9000]
+    },
+    {
+      "phase": "tracking",
+      "observation": {
+        "observation_id": "d64d986b-559f-5664-846f-09a3f1aeaa02",
+        "captured_monotonic_ns": 5000,
+        "displayed_seconds": 6,
+        "confidence": 1.0,
+        "phase_hint": "normal"
+      },
+      "decision": {
+        "decision_id": "7dde8d99-016f-5abd-8cc9-9ca816e3e353",
+        "disposition": "accept",
+        "reason": "ACCEPT",
+        "previous_clock_revision": 1,
+        "resulting_clock_revision": 2
+      },
+      "clock_revision": 2,
+      "resulting_clock_state": {
+        "schema_version": 1,
+        "segments": [
+          {"monotonic_anchor_ns": 0, "match_anchor_ns": 0, "rate_numerator": 1, "rate_denominator": 1},
+          {"monotonic_anchor_ns": 3000, "match_anchor_ns": 3000, "rate_numerator": 5000, "rate_denominator": 4000},
+          {"monotonic_anchor_ns": 5000, "match_anchor_ns": 5500, "rate_numerator": 4500, "rate_denominator": 4000},
+          {"monotonic_anchor_ns": 9000, "match_anchor_ns": 10000, "rate_numerator": 1, "rate_denominator": 1}
+        ]
+      },
+      "projection_times_ns": [5000, 6000, 9000, 10000],
+      "projected_match_times_ns": [5500, 6625, 10000, 11000]
+    }
+  ],
+  "resulting_clock_state": {
+    "schema_version": 1,
+    "segments": [
+      {"monotonic_anchor_ns": 0, "match_anchor_ns": 0, "rate_numerator": 1, "rate_denominator": 1},
+      {"monotonic_anchor_ns": 3000, "match_anchor_ns": 3000, "rate_numerator": 5000, "rate_denominator": 4000},
+      {"monotonic_anchor_ns": 5000, "match_anchor_ns": 5500, "rate_numerator": 4500, "rate_denominator": 4000},
+      {"monotonic_anchor_ns": 9000, "match_anchor_ns": 10000, "rate_numerator": 1, "rate_denominator": 1}
+    ]
+  },
+  "clock_hash": "e9dc8421d841ff8105abf8ef85d4e8bf286dbbc1ec6b59905c733c884546685b"
+}
