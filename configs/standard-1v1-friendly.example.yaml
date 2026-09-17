@@ -1,0 +1,15 @@
+# Versioned syntactic fixture only. These configured values are not live-game claims.
+# The single half-open phase is [0, 180000000000) in logical match-time nanoseconds.
+schema_version: 1
+rule_config_ref: standard-1v1-friendly-example-v1
+initial_elixir: 5
+maximum_elixir: 10
+maximum_match_time_ns: 180000000000
+regeneration_model: continuous_rate
+phases:
+  - name: configured_normal
+    start_match_time_ns: 0
+    end_match_time_ns: 180000000000
+    rate_units_numerator: 1
+    rate_nanoseconds_denominator: 2800000000
+content_hash: f9aae2ae5d89dadfca9ef5624a3a0dbbcd8d344ef3e5cc8cc788cdbbbfac4fef

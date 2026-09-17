@@ -1,0 +1,45 @@
+# Versioned MVP fixture: eight enabled sample card identities for configuration tests.
+schema_version: 1
+config_id: cards-example-v1
+cards:
+  - card_id: card_01
+    name: Card 01
+    base_elixir_cost: 3
+    card_type: troop
+    enabled_for_mvp: true
+  - card_id: card_02
+    name: Card 02
+    base_elixir_cost: 4
+    card_type: troop
+    enabled_for_mvp: true
+  - card_id: card_03
+    name: Card 03
+    base_elixir_cost: 2
+    card_type: spell
+    enabled_for_mvp: true
+  - card_id: card_04
+    name: Card 04
+    base_elixir_cost: 5
+    card_type: building
+    enabled_for_mvp: true
+  - card_id: card_05
+    name: Card 05
+    base_elixir_cost: 3
+    card_type: troop
+    enabled_for_mvp: true
+  - card_id: card_06
+    name: Card 06
+    base_elixir_cost: 4
+    card_type: spell
+    enabled_for_mvp: true
+  - card_id: card_07
+    name: Card 07
+    base_elixir_cost: 6
+    card_type: troop
+    enabled_for_mvp: true
+  - card_id: card_08
+    name: Card 08
+    base_elixir_cost: 3
+    card_type: troop
+    enabled_for_mvp: true
+content_hash: 5849433bf8788a07c5f35aed1481bfb934ee823d8036e1976e90e82af437e3a1
