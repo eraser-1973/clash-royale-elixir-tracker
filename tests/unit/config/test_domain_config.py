@@ -1,10 +1,15 @@
 from fractions import Fraction
+from enum import IntEnum
 from pathlib import Path
 
 import pytest
 
 from cr_elixir_tracker.config.loader import load_versioned_yaml
-from cr_elixir_tracker.config.validation import canonical_hash, validate_card_catalog
+from cr_elixir_tracker.config.validation import (
+    canonical_hash,
+    validate_card_catalog,
+    validate_game_rules,
+)
 from cr_elixir_tracker.domain.cards import CardCatalog, CardDefinition, CardType
 from cr_elixir_tracker.domain.rules import GameRuleSet, MatchPhase, RegenerationModel
 from cr_elixir_tracker.domain.time_values import RationalRate
@@ -111,6 +116,96 @@ def test_canonical_hash_is_stable_and_rejects_float_or_non_json_values():
         canonical_hash({"rate": 0.5})
     with pytest.raises(ValueError, match="JSON-supported"):
         canonical_hash({"rate": Fraction(1, 2)})
+
+
+class _IntegerLike(IntEnum):
+    ONE = 1
+
+
+@pytest.mark.parametrize(
+    "mapping",
+    [
+        {"card_type": CardType.TROOP},
+        {"regeneration_model": RegenerationModel.CONTINUOUS_RATE},
+        {"maximum": _IntegerLike.ONE},
+        {_IntegerLike.ONE: "value"},
+    ],
+)
+def test_canonical_hash_rejects_enum_values_and_keys(mapping):
+    with pytest.raises(ValueError, match="canonical configuration"):
+        canonical_hash(mapping)
+
+
+def test_card_config_rejects_boolean_schema_version():
+    with pytest.raises(ValueError, match="schema_version"):
+        validate_card_catalog({"schema_version": True, "cards": []})
+
+
+@pytest.mark.parametrize(
+    ("maximum_elixir", "regeneration_model", "message"),
+    [
+        (0, "continuous_rate", "maximum_elixir"),
+        (10, "discrete_tick", "continuous regeneration"),
+    ],
+)
+def test_game_rule_validation_rejects_invalid_maximum_or_regeneration_model(
+    maximum_elixir, regeneration_model, message
+):
+    with pytest.raises(ValueError, match=message):
+        validate_game_rules(
+            {
+                "schema_version": 1,
+                "rule_config_ref": "rules-v1",
+                "initial_elixir": 0,
+                "maximum_elixir": maximum_elixir,
+                "maximum_match_time_ns": 100,
+                "regeneration_model": regeneration_model,
+                "phases": [
+                    {
+                        "name": "normal",
+                        "start_match_time_ns": 0,
+                        "end_match_time_ns": 100,
+                        "rate_units_numerator": 1,
+                        "rate_nanoseconds_denominator": 10,
+                    }
+                ],
+            }
+        )
+
+
+def test_game_config_loader_rejects_declared_hash_mismatch(tmp_path):
+    config_path = tmp_path / "rules.yaml"
+    config_path.write_text(
+        """
+schema_version: 1
+rule_config_ref: rules-v1
+initial_elixir: 5
+maximum_elixir: 10
+maximum_match_time_ns: 100
+regeneration_model: continuous_rate
+phases:
+  - name: normal
+    start_match_time_ns: 0
+    end_match_time_ns: 100
+    rate_units_numerator: 1
+    rate_nanoseconds_denominator: 10
+content_hash: not-the-real-hash
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="content_hash"):
+        load_versioned_yaml(config_path)
+
+
+def test_loaded_config_data_is_deeply_immutable_and_hash_stable():
+    root = Path(__file__).parents[3]
+    config = load_versioned_yaml(root / "configs" / "cards.example.yaml")
+
+    with pytest.raises(TypeError):
+        config.data["cards"][0]["base_elixir_cost"] = 99
+
+    assert config.content_hash == canonical_hash(config.data)
 
 
 def test_example_configs_load_as_versioned_and_hashed():

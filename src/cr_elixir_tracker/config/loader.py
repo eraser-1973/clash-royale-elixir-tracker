@@ -47,8 +47,16 @@ def load_versioned_yaml(path: Path) -> VersionedConfig:
     game_rules = validate_game_rules(data) if has_phases else None
     return VersionedConfig(
         schema_version=data["schema_version"],
-        data=MappingProxyType(data),
+        data=_deep_freeze(data),
         content_hash=content_hash,
         card_catalog=card_catalog,
         game_rules=game_rules,
     )
+
+
+def _deep_freeze(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _deep_freeze(nested) for key, nested in value.items()})
+    if type(value) is list:
+        return tuple(_deep_freeze(nested) for nested in value)
+    return value

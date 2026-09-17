@@ -1,6 +1,7 @@
 """Pure validation and canonical serialization for versioned configuration."""
 
 from collections.abc import Mapping
+from enum import Enum
 from hashlib import sha256
 import json
 
@@ -27,11 +28,13 @@ def canonical_hash(mapping: Mapping[str, object]) -> str:
 
 
 def _validated_json_value(value: object) -> object:
-    if value is None or isinstance(value, (str, bool)):
+    if isinstance(value, Enum):
+        raise ValueError("canonical configuration requires exact JSON primitive values")
+    if value is None or type(value) is str or type(value) is bool:
         return value
-    if isinstance(value, int):
+    if type(value) is int:
         return value
-    if isinstance(value, float):
+    if type(value) is float:
         raise ValueError("float values are not allowed in canonical configuration")
     if isinstance(value, Mapping):
         normalized: dict[str, object] = {}
@@ -40,14 +43,15 @@ def _validated_json_value(value: object) -> object:
                 raise ValueError("canonical configuration requires string object keys")
             normalized[key] = _validated_json_value(nested)
         return normalized
-    if isinstance(value, list):
+    if type(value) is list or type(value) is tuple:
         return [_validated_json_value(nested) for nested in value]
     raise ValueError(f"canonical configuration requires JSON-supported values, got {type(value).__name__}")
 
 
 def validate_schema_version(mapping: Mapping[str, object]) -> None:
-    if mapping.get("schema_version") != SCHEMA_VERSION:
-        raise ValueError(f"unsupported schema_version: {mapping.get('schema_version')!r}")
+    schema_version = mapping.get("schema_version")
+    if type(schema_version) is not int or schema_version != SCHEMA_VERSION:
+        raise ValueError(f"unsupported schema_version: {schema_version!r}")
 
 
 def validate_card_catalog(mapping: Mapping[str, object]) -> CardCatalog:
