@@ -1,0 +1,399 @@
+from dataclasses import FrozenInstanceError, replace
+from uuid import NAMESPACE_URL, uuid5
+
+import pytest
+
+from cr_elixir_tracker.domain.clock import (
+    SyncHealth,
+    SyncState,
+    TimeSynchronizer,
+    TimerConvention,
+    TimerDirection,
+)
+from cr_elixir_tracker.config.sync import TimeSyncConfig
+from cr_elixir_tracker.domain.clock_facts import (
+    ClockModelState,
+    OcrObservationFact,
+    TimeSyncDisposition,
+)
+from cr_elixir_tracker.domain.ids import ClockObservationId
+
+
+@pytest.fixture
+def config():
+    # Small artificial buckets keep every expected projection hand-checkable.
+    return TimeSyncConfig(
+        timer_convention=TimerConvention(0, TimerDirection.COUNT_UP, 1_000),
+        confidence_floor=0.8,
+        acquisition_residual_limit_ns=6_000,
+        tracking_residual_limit_ns=1_500,
+        acquisition_consensus_count=2,
+        tracking_consensus_count=2,
+        acquisition_residual_spread_ns=100,
+        tracking_residual_spread_ns=50,
+        deadband_ns=0,
+        hard_outlier_ns=10_000,
+        max_correction_ns=2_000,
+        slew_duration_ns=4_000,
+        stability_count=1,
+        allowed_phase_hints=("normal", "double", "triple"),
+    )
+
+
+def observation(capture, seconds, confidence=1.0, phase="normal"):
+    key = f"sync-test/{capture}/{seconds}/{confidence}/{phase}"
+    return OcrObservationFact(
+        ClockObservationId(uuid5(NAMESPACE_URL, key)),
+        capture, seconds, confidence, phase,
+    )
+
+
+def observe_sequence(config, observations, model=None, state=None):
+    model = model if model is not None else ClockModelState.initial(0)
+    state = state if state is not None else SyncState()
+    outcomes = []
+    for fact in observations:
+        outcome = TimeSynchronizer().observe(model, state, fact, config)
+        outcomes.append(outcome)
+        model, state = outcome.resulting_clock_state, outcome.sync_state
+    return outcomes
+
+
+def acquired(config):
+    return observe_sequence(config, [observation(1_000, 2), observation(2_000, 3)])[-1]
+
+
+@pytest.mark.parametrize("capture", [1_000, 2_000])
+def test_late_observation_is_audited_but_cannot_change_clock(config, capture):
+    accepted = acquired(config)
+    stale = TimeSynchronizer().observe(
+        accepted.resulting_clock_state, accepted.sync_state,
+        observation(capture, 100), config,
+    )
+    assert stale.decision.reason == "REJECT_STALE_OBSERVATION"
+    assert stale.decision.disposition is TimeSyncDisposition.REJECT
+    assert stale.resulting_clock_state == accepted.resulting_clock_state
+    assert stale.sync_state == accepted.sync_state
+    assert stale.sync_state.health in {SyncHealth.ACQUIRING, SyncHealth.SYNCED}
+    assert stale.decision.previous_clock_revision == 1
+    assert stale.decision.resulting_clock_revision == 1
+    assert stale.decision.applied_correction_ns == 0
+
+
+def test_single_initial_observation_only_starts_acquisition(config):
+    original = ClockModelState.initial(0)
+    fact = observation(1_000, 6)
+    first = observe_sequence(config, [fact], model=original)[0]
+    assert first.decision.reason == "REJECT_INSUFFICIENT_CONSENSUS"
+    assert first.resulting_clock_state == original
+    assert first.sync_state.health is SyncHealth.ACQUIRING
+    assert first.sync_state.consensus_observations == (fact,)
+    assert first.sync_state.last_accepted_observation_capture_time is None
+    assert first.sync_state.last_clock_update_monotonic_ns is None
+    assert first.sync_state.clock_revision == 0
+
+
+def test_acquisition_uses_configured_consensus_count(config):
+    config = replace(config, acquisition_consensus_count=3)
+    outcomes = observe_sequence(config, [
+        observation(1_000, 2), observation(2_000, 3), observation(3_000, 4),
+    ])
+    assert [item.decision.disposition for item in outcomes] == [
+        TimeSyncDisposition.REJECT, TimeSyncDisposition.REJECT,
+        TimeSyncDisposition.ACCEPT,
+    ]
+    assert outcomes[-1].sync_state.last_accepted_observation_capture_time == 3_000
+    assert outcomes[-1].sync_state.last_success_monotonic_ns == 3_000
+    assert outcomes[-1].sync_state.last_clock_update_monotonic_ns == 3_000
+    assert outcomes[-1].sync_state.consensus_observations == ()
+
+
+@pytest.mark.parametrize(
+    "facts, update, residual, midpoint, endpoint",
+    [
+        ([observation(1_000, 2), observation(2_000, 3)], 2_000, 1_000, 4_500, 7_000),
+        ([observation(5_000, 3), observation(6_000, 4)], 6_000, -1_000, 7_500, 9_000),
+    ],
+)
+def test_slew_is_continuous_finite_and_never_decreases(
+    config, facts, update, residual, midpoint, endpoint,
+):
+    original = ClockModelState.initial(0)
+    outcome = observe_sequence(config, facts, model=original)[-1]
+    model = outcome.resulting_clock_state
+    assert outcome.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert outcome.decision.residual_ns == residual
+    assert outcome.decision.requested_correction_ns == residual
+    assert outcome.decision.applied_correction_ns == residual
+    assert outcome.decision.resulting_clock_state == model
+    assert model.project(update) == original.project(update) == update
+    assert model.project(update + 2_000) == midpoint
+    assert model.project(update + 4_000) == endpoint
+    assert model.project(update + 14_000) == endpoint + 10_000
+    assert model.segments[-1].rate_numerator == 1
+    assert model.segments[-1].rate_denominator == 1
+    for before, after in zip(model.segments, model.segments[1:]):
+        elapsed = after.monotonic_anchor_ns - before.monotonic_anchor_ns
+        assert after.match_anchor_ns == (
+            before.match_anchor_ns + elapsed * before.rate_numerator // before.rate_denominator
+        )
+    values = [model.project(time) for time in range(update - 1, update + 4_002)]
+    assert values == sorted(values)
+    assert original.segments[0].rate_numerator == 1
+
+
+@pytest.mark.parametrize("negative, applied", [(False, 250), (True, -250)])
+def test_correction_limit_is_recorded_in_complete_decision(config, negative, applied):
+    config = replace(config, max_correction_ns=250)
+    facts = ([observation(5_000, 3), observation(6_000, 4)] if negative else
+             [observation(1_000, 2), observation(2_000, 3)])
+    outcome = observe_sequence(config, facts)[-1]
+    assert outcome.decision.disposition is TimeSyncDisposition.ACCEPT_WITH_LIMIT
+    assert outcome.decision.reason == "ACCEPT_WITH_LIMIT"
+    assert outcome.decision.requested_correction_ns == (-1_000 if negative else 1_000)
+    assert outcome.decision.applied_correction_ns == applied
+    update = facts[-1].captured_monotonic_ns
+    assert outcome.resulting_clock_state.project(update + 4_000) == update + 4_000 + applied
+
+
+def test_negative_correction_cannot_make_slew_rate_zero_or_negative(config):
+    config = replace(config, slew_duration_ns=100)
+    outcome = observe_sequence(config, [observation(5_000, 3), observation(6_000, 4)])[-1]
+    model = outcome.resulting_clock_state
+    assert outcome.decision.disposition is TimeSyncDisposition.ACCEPT_WITH_LIMIT
+    assert outcome.decision.applied_correction_ns == -99
+    assert model.project(6_001) >= model.project(6_000)
+    assert model.project(6_100) == 6_001
+    assert model.project(6_101) == 6_002
+
+
+@pytest.mark.parametrize("last_capture, seconds, deadband", [(2_000, 2, 0), (2_000, 1, 0), (1_950, 2, 50)])
+def test_deadband_acceptance_advances_acceptance_without_changing_mapping(
+    config, last_capture, seconds, deadband,
+):
+    config = replace(config, deadband_ns=deadband)
+    facts = [observation(last_capture - 1_000, seconds - 1), observation(last_capture, seconds)]
+    result = observe_sequence(config, facts)[-1]
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.decision.applied_correction_ns == 0
+    assert result.resulting_clock_state == ClockModelState.initial(0)
+    assert result.sync_state.clock_revision == 0
+    assert result.sync_state.last_clock_update_monotonic_ns is None
+    assert result.sync_state.last_accepted_observation_capture_time == last_capture
+    assert result.sync_state.last_success_monotonic_ns == last_capture
+
+
+@pytest.mark.parametrize(
+    "fact, reason",
+    [
+        (observation(2_000, None), "REJECT_MALFORMED_OBSERVATION"),
+        (observation(2_000, 3, confidence=0.79), "REJECT_LOW_CONFIDENCE"),
+        (observation(2_000, 3, phase="unknown"), "REJECT_PHASE_INCONSISTENT"),
+        (observation(2_000, 1), "REJECT_TIMER_PROGRESSION"),
+        (observation(2_000, 20), "REJECT_HARD_OUTLIER"),
+        (observation(2_000, 9), "REJECT_RESIDUAL_LIMIT"),
+        (observation(2_000, 4), "REJECT_RESIDUAL_SPREAD"),
+    ],
+)
+def test_invalid_observation_is_audited_and_breaks_consensus(config, fact, reason):
+    first, invalid, following = observe_sequence(config, [
+        observation(1_000, 2), fact, observation(3_000, 4),
+    ])
+    assert invalid.decision.reason == reason
+    assert invalid.decision.disposition is TimeSyncDisposition.REJECT
+    assert invalid.resulting_clock_state == first.resulting_clock_state
+    assert invalid.sync_state.last_accepted_observation_capture_time is None
+    assert invalid.sync_state.clock_revision == 0
+    assert following.decision.disposition is TimeSyncDisposition.REJECT
+
+
+def test_capture_before_clock_start_is_audited(config):
+    result = observe_sequence(config, [observation(99, 0)], model=ClockModelState.initial(100))[0]
+    assert result.decision.reason == "REJECT_MALFORMED_OBSERVATION"
+    assert result.resulting_clock_state == ClockModelState.initial(100)
+
+
+@pytest.mark.parametrize("capture", [999, 1_000])
+def test_pending_duplicate_or_older_capture_cannot_supply_consensus(config, capture):
+    first, duplicate = observe_sequence(config, [observation(1_000, 2), observation(capture, 2)])
+    assert duplicate.decision.reason == "REJECT_OUT_OF_ORDER_OBSERVATION"
+    assert duplicate.sync_state == first.sync_state
+    assert duplicate.resulting_clock_state == first.resulting_clock_state
+
+
+def test_phase_hint_may_advance_but_cannot_regress_across_missing_hints(config):
+    config = replace(config, tracking_consensus_count=1)
+    outcomes = observe_sequence(config, [
+        observation(1_000, 1, phase="double"), observation(2_000, 2, phase=None),
+        observation(3_000, 3, phase="normal"), observation(4_000, 4, phase="triple"),
+    ])
+    assert outcomes[1].decision.disposition is TimeSyncDisposition.ACCEPT
+    assert outcomes[2].decision.reason == "REJECT_PHASE_INCONSISTENT"
+    assert outcomes[3].decision.disposition is TimeSyncDisposition.ACCEPT
+
+
+def test_unordered_phase_configuration_requires_equal_known_hints(config):
+    config = replace(config, allowed_phase_hints=())
+    outcomes = observe_sequence(config, [
+        observation(1_000, 1, phase="custom"), observation(2_000, 2, phase="changed"),
+    ])
+    assert outcomes[-1].decision.reason == "REJECT_PHASE_INCONSISTENT"
+
+
+def test_countdown_progression_uses_timer_convention(config):
+    config = replace(config, timer_convention=TimerConvention(10_000, TimerDirection.COUNT_DOWN, 1_000))
+    outcomes = observe_sequence(config, [
+        observation(1_000, 8), observation(2_000, 7), observation(3_000, 8),
+    ])
+    assert outcomes[1].decision.disposition is TimeSyncDisposition.ACCEPT
+    assert outcomes[1].decision.residual_ns == 1_000
+    assert outcomes[2].decision.reason == "REJECT_TIMER_PROGRESSION"
+
+
+def test_tracking_requires_stability_and_uses_its_tighter_limit(config):
+    config = replace(config, stability_count=2)
+    outcomes = observe_sequence(config, [
+        observation(1_000, 1), observation(2_000, 2),
+        observation(3_000, 3), observation(4_000, 4),
+        observation(5_000, 7),
+    ])
+    assert outcomes[1].sync_state.health is SyncHealth.ACQUIRING
+    assert outcomes[3].sync_state.health is SyncHealth.SYNCED
+    assert outcomes[4].decision.reason == "REJECT_RESIDUAL_LIMIT"
+    assert outcomes[4].sync_state.last_accepted_observation_capture_time == 4_000
+
+
+def test_tracking_uses_its_own_consensus_count(config):
+    config = replace(config, acquisition_consensus_count=3, tracking_consensus_count=2)
+    outcomes = observe_sequence(config, [
+        observation(1_000, 1), observation(2_000, 2), observation(3_000, 3),
+        observation(4_000, 5), observation(5_000, 6),
+    ])
+    assert outcomes[2].sync_state.health is SyncHealth.SYNCED
+    assert outcomes[3].decision.reason == "REJECT_INSUFFICIENT_CONSENSUS"
+    assert outcomes[4].decision.disposition is TimeSyncDisposition.ACCEPT
+    assert outcomes[4].sync_state.clock_revision == 1
+
+
+@pytest.mark.parametrize("second_capture, accepted", [(8_050, True), (8_051, False)])
+def test_tracking_spread_boundary_is_inclusive(config, second_capture, accepted):
+    initial = acquired(config)
+    outcomes = observe_sequence(
+        config, [observation(7_000, 9), observation(second_capture, 10)],
+        initial.resulting_clock_state, initial.sync_state,
+    )
+    assert (outcomes[-1].decision.disposition is TimeSyncDisposition.ACCEPT) is accepted
+    if not accepted:
+        assert outcomes[-1].decision.reason == "REJECT_RESIDUAL_SPREAD"
+
+
+def test_acquisition_spread_is_wider_than_tracking_spread(config):
+    result = observe_sequence(config, [observation(1_000, 2), observation(2_100, 3)])[-1]
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.decision.applied_correction_ns == 900
+
+
+@pytest.mark.parametrize("capture", [3_000, 6_000])
+def test_new_slew_replaces_only_future_schedule_and_preserves_history(config, capture):
+    initial = acquired(config)
+    config = replace(config, tracking_consensus_count=1)
+    original = initial.resulting_clock_state
+    # At 3000 old projection=3250 (residual=750); at 6000 it is 7000 (residual=1000).
+    result = TimeSynchronizer().observe(
+        original, initial.sync_state, observation(capture, 4 if capture == 3_000 else 8), config,
+    )
+    changed = result.resulting_clock_state
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.sync_state.clock_revision == 2
+    assert result.sync_state.last_clock_update_monotonic_ns == capture
+    assert [changed.project(time) for time in range(capture + 1)] == [
+        original.project(time) for time in range(capture + 1)
+    ]
+    assert changed.segments[-1].monotonic_anchor_ns == capture + 4_000
+    assert changed.project(capture + 4_000) == (8_000 if capture == 3_000 else 12_000)
+    assert changed.project(capture + 5_000) == (9_000 if capture == 3_000 else 13_000)
+
+
+def test_zero_correction_during_slew_preserves_pending_return_to_normal(config):
+    initial = acquired(config)
+    result = TimeSynchronizer().observe(
+        initial.resulting_clock_state, initial.sync_state, observation(3_000, 3),
+        replace(config, tracking_consensus_count=1),
+    )
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.resulting_clock_state == initial.resulting_clock_state
+    assert result.sync_state.clock_revision == 1
+    assert result.sync_state.last_clock_update_monotonic_ns == 2_000
+    assert result.sync_state.last_accepted_observation_capture_time == 3_000
+
+
+def test_ocr_disappearance_requires_no_clock_mutation(config):
+    result = acquired(config)
+    model = result.resulting_clock_state
+    assert [model.project(time) for time in (3_000, 6_000, 100_000)] == [3_250, 7_000, 101_000]
+    assert result.sync_state.clock_revision == 1
+    assert result.sync_state.last_success_monotonic_ns == 2_000
+
+
+def test_sync_is_exact_beyond_float_integer_precision(config):
+    anchor = 10_000_000_000_000_003
+    model = ClockModelState.initial(anchor)
+    outcome = observe_sequence(config, [
+        observation(anchor + 1_000, 2), observation(anchor + 2_000, 3),
+    ], model=model)[-1]
+    assert outcome.resulting_clock_state.project(anchor + 2_001) == 2_001
+    assert outcome.resulting_clock_state.project(anchor + 6_000) == 7_000
+    assert type(outcome.decision.residual_ns) is int
+
+
+def test_identical_input_produces_identical_decision_id_and_outcome(config):
+    first = acquired(config)
+    again = acquired(config)
+    assert first == again
+    assert first.decision.decision_id == again.decision.decision_id
+    stale = TimeSynchronizer().observe(
+        first.resulting_clock_state, first.sync_state, observation(2_000, 3), config,
+    )
+    assert stale.decision.decision_id != first.decision.decision_id
+
+
+def test_sync_snapshots_are_immutable(config):
+    result = acquired(config)
+    with pytest.raises(FrozenInstanceError):
+        config.max_correction_ns = 3_000
+    with pytest.raises(FrozenInstanceError):
+        result.sync_state.clock_revision = 9
+    with pytest.raises(FrozenInstanceError):
+        result.sync_state = SyncState()
+    pending = [observation(1_000, 2)]
+    state = SyncState(consensus_observations=pending)
+    pending.clear()
+    assert len(state.consensus_observations) == 1
+
+
+@pytest.mark.parametrize("field", [
+    "acquisition_residual_limit_ns", "tracking_residual_limit_ns",
+    "acquisition_consensus_count", "tracking_consensus_count",
+    "acquisition_residual_spread_ns", "tracking_residual_spread_ns",
+    "deadband_ns", "hard_outlier_ns", "max_correction_ns", "slew_duration_ns", "stability_count",
+])
+@pytest.mark.parametrize("invalid", [True, 1.5])
+def test_config_rejects_noninteger_timing_and_counts(config, field, invalid):
+    with pytest.raises(TypeError, match="integer"):
+        replace(config, **{field: invalid})
+
+
+@pytest.mark.parametrize("changes", [
+    {"acquisition_consensus_count": 1}, {"tracking_consensus_count": 0},
+    {"stability_count": 0}, {"slew_duration_ns": 0}, {"max_correction_ns": -1},
+    {"deadband_ns": -1}, {"tracking_residual_limit_ns": -1},
+    {"acquisition_residual_spread_ns": -1}, {"tracking_residual_spread_ns": -1},
+    {"confidence_floor": float("nan")}, {"confidence_floor": float("inf")},
+    {"confidence_floor": -0.1}, {"confidence_floor": 1.1},
+    {"tracking_residual_limit_ns": 6_001}, {"hard_outlier_ns": 5_999},
+    {"tracking_residual_spread_ns": 101}, {"deadband_ns": 1_501},
+    {"allowed_phase_hints": ("normal", "normal")}, {"allowed_phase_hints": ("",)},
+])
+def test_config_rejects_invalid_policy(config, changes):
+    with pytest.raises(ValueError):
+        replace(config, **changes)
