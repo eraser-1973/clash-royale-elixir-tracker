@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from enum import Enum
+from fractions import Fraction
 from typing import TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
 
@@ -213,7 +214,8 @@ class TimeSynchronizer:
         interrupted = replace(state, consensus_observations=(), stable_acceptance_count=0)
         if interval is None or capture < model.segments[0].monotonic_anchor_ns:
             return outcome("REJECT_MALFORMED_OBSERVATION", interrupted)
-        if observation.confidence < config.confidence_floor:
+        observed_confidence = Fraction(str(observation.confidence))
+        if observed_confidence < config.confidence_floor:
             return outcome("REJECT_LOW_CONFIDENCE", interrupted)
 
         previous_hint = state.last_phase_hint
@@ -275,7 +277,15 @@ class TimeSynchronizer:
             if applied else model
         )
         changed = next_model != model
-        stable_count = state.stable_acceptance_count + 1
+        acquisition_eligible = (
+            abs(residual) <= config.tracking_residual_limit_ns
+            and applied == requested
+        )
+        stable_count = (
+            state.stable_acceptance_count + 1
+            if tracking or acquisition_eligible
+            else 0
+        )
         next_state = replace(
             state,
             health=(SyncHealth.SYNCED
@@ -316,8 +326,6 @@ def _slew_clock(
     model: ClockModelState, update_ns: int, correction_ns: int, duration_ns: int
 ) -> ClockModelState:
     """Replace future schedule, preserving all projections through update_ns."""
-    if correction_ns == -1 and _single_tick_slip_is_already_scheduled(model, update_ns):
-        return model
     history = tuple(
         segment for segment in model.segments
         if segment.monotonic_anchor_ns < update_ns
@@ -329,36 +337,79 @@ def _slew_clock(
     result = slewed.append_continuous_segment(update_ns + duration_ns, 1, 1)
     if result.project(update_ns + 1) < result.project(update_ns):
         raise AssertionError("slew projection must never decrease")
+    if _integer_mappings_are_equal(model, result, update_ns):
+        return model
     return result
 
 
-def _single_tick_slip_is_already_scheduled(
-    model: ClockModelState, update_ns: int
+def _integer_mappings_are_equal(
+    left: ClockModelState, right: ClockModelState, start_ns: int
 ) -> bool:
-    """Prove a -1 correction would preserve the entire integer projection.
+    """Conservatively prove equal integer projections without scanning time ticks.
 
-    A -1 slew of duration D > 1 projects every integer x >= 1 after its
-    anchor as anchor_match + x - 1, including after its unit-rate return.
-    On an existing slowdown, project(t) - t is nonincreasing. If its next
-    tick already loses one and has the final unit tail's offset, that offset
-    must remain constant thereafter. These conditions prove equality without
-    enumerating ticks or treating equivalent segment structures as different.
+    Slew schedules have a final unit-rate segment.  Projection minus monotonic
+    time is monotone within each non-unit segment, so equal constant endpoint
+    offsets prove an entire range at once.  Ranges containing offset changes
+    are bisected; equal affine segments are accepted directly.  This remains
+    exact: an unproved range is never treated as equal.
     """
-    if len(model.segments) < 2:
+    end_ns = max(left.segments[-1].monotonic_anchor_ns,
+                 right.segments[-1].monotonic_anchor_ns)
+    if left.project(end_ns) != right.project(end_ns):
         return False
-    active, tail = model.segments[-2:]
-    if not (
-        active.monotonic_anchor_ns <= update_ns < tail.monotonic_anchor_ns
-        and active.rate_numerator < active.rate_denominator
-        and tail.rate_numerator == tail.rate_denominator
-    ):
-        return False
-    current_match_ns = model.project(update_ns)
-    return (
-        model.project(update_ns + 1) == current_match_ns
-        and tail.match_anchor_ns - tail.monotonic_anchor_ns
-        == current_match_ns - update_ns - 1
+    boundaries = sorted({
+        start_ns,
+        end_ns,
+        *(segment.monotonic_anchor_ns for segment in left.segments
+          if start_ns < segment.monotonic_anchor_ns < end_ns),
+        *(segment.monotonic_anchor_ns for segment in right.segments
+          if start_ns < segment.monotonic_anchor_ns < end_ns),
+    })
+    return all(
+        _equal_integer_projection_range(left, right, lower, upper)
+        for lower, upper in zip(boundaries, boundaries[1:])
     )
+
+
+def _equal_integer_projection_range(
+    left: ClockModelState, right: ClockModelState, lower: int, upper: int
+) -> bool:
+    if left.project(lower) != right.project(lower):
+        return False
+    if left.project(upper) != right.project(upper):
+        return False
+    if upper - lower <= 1:
+        return True
+    left_segment = _active_segment(left, lower)
+    right_segment = _active_segment(right, lower)
+    if _segments_share_exact_affine_projection(left_segment, right_segment):
+        return True
+    left_offsets = (left.project(lower) - lower, left.project(upper) - upper)
+    right_offsets = (right.project(lower) - lower, right.project(upper) - upper)
+    if left_offsets[0] == left_offsets[1] and right_offsets[0] == right_offsets[1]:
+        return True
+    middle = (lower + upper) // 2
+    return (
+        _equal_integer_projection_range(left, right, lower, middle)
+        and _equal_integer_projection_range(left, right, middle, upper)
+    )
+
+
+def _active_segment(model: ClockModelState, monotonic_ns: int) -> ClockSegment:
+    for segment in reversed(model.segments):
+        if monotonic_ns >= segment.monotonic_anchor_ns:
+            return segment
+    raise AssertionError("validated clock must have an active segment")
+
+
+def _segments_share_exact_affine_projection(
+    left: ClockSegment, right: ClockSegment
+) -> bool:
+    left_rate = Fraction(left.rate_numerator, left.rate_denominator)
+    right_rate = Fraction(right.rate_numerator, right.rate_denominator)
+    left_intercept = left.match_anchor_ns - left.monotonic_anchor_ns * left_rate
+    right_intercept = right.match_anchor_ns - right.monotonic_anchor_ns * right_rate
+    return left_rate == right_rate and left_intercept == right_intercept
 
 
 __all__ = [

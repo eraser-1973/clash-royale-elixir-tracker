@@ -1,7 +1,7 @@
 """Immutable synchronization policy; all time quantities are exact integers."""
 
 from dataclasses import dataclass
-from math import isfinite
+from fractions import Fraction
 
 from cr_elixir_tracker.domain.clock import TimerConvention
 
@@ -11,7 +11,7 @@ class TimeSyncConfig:
     """Explicit session policy, without game phase boundaries or wall-clock I/O."""
 
     timer_convention: TimerConvention
-    confidence_floor: float
+    confidence_floor: Fraction
     acquisition_residual_limit_ns: int
     tracking_residual_limit_ns: int
     acquisition_consensus_count: int
@@ -54,10 +54,10 @@ class TimeSyncConfig:
             )
         if self.tracking_residual_spread_ns > self.acquisition_residual_spread_ns:
             raise ValueError("tracking residual spread must not exceed acquisition spread")
-        if type(self.confidence_floor) not in (int, float):
-            raise TypeError("confidence_floor must be a finite number")
-        if not isfinite(self.confidence_floor) or not 0 <= self.confidence_floor <= 1:
-            raise ValueError("confidence_floor must be finite and between zero and one")
+        if type(self.confidence_floor) is not Fraction:
+            raise TypeError("confidence_floor must be a Fraction")
+        if not 0 <= self.confidence_floor <= 1:
+            raise ValueError("confidence_floor must be between zero and one")
         if isinstance(self.allowed_phase_hints, str):
             raise TypeError("allowed_phase_hints must be a sequence of names")
         hints = tuple(self.allowed_phase_hints)

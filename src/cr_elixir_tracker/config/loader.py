@@ -9,8 +9,15 @@ import yaml
 
 from cr_elixir_tracker.domain.cards import CardCatalog
 from cr_elixir_tracker.domain.rules import GameRuleSet
+from cr_elixir_tracker.config.sync import TimeSyncConfig
 
-from .validation import canonical_hash, validate_card_catalog, validate_game_rules, validate_schema_version
+from .validation import (
+    canonical_hash,
+    validate_card_catalog,
+    validate_game_rules,
+    validate_schema_version,
+    validate_time_sync_config,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +27,7 @@ class VersionedConfig:
     content_hash: str
     card_catalog: CardCatalog | None = None
     game_rules: GameRuleSet | None = None
+    time_sync_config: TimeSyncConfig | None = None
 
 
 def load_versioned_yaml(path: Path) -> VersionedConfig:
@@ -39,18 +47,21 @@ def load_versioned_yaml(path: Path) -> VersionedConfig:
     if declared_hash is not None and declared_hash != content_hash:
         raise ValueError("content_hash does not match canonical configuration")
 
-    has_cards = "cards" in data
-    has_phases = "phases" in data
-    if has_cards == has_phases:
-        raise ValueError("configuration must contain exactly one of cards or phases")
-    card_catalog = validate_card_catalog(data) if has_cards else None
-    game_rules = validate_game_rules(data) if has_phases else None
+    kinds = ("cards" in data, "phases" in data, data.get("config_kind") == "time_sync")
+    if sum(kinds) != 1:
+        raise ValueError(
+            "configuration must contain exactly one of cards, phases, or time_sync"
+        )
+    card_catalog = validate_card_catalog(data) if kinds[0] else None
+    game_rules = validate_game_rules(data) if kinds[1] else None
+    time_sync_config = validate_time_sync_config(data) if kinds[2] else None
     return VersionedConfig(
         schema_version=data["schema_version"],
         data=_deep_freeze(data),
         content_hash=content_hash,
         card_catalog=card_catalog,
         game_rules=game_rules,
+        time_sync_config=time_sync_config,
     )
 
 

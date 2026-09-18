@@ -1,4 +1,5 @@
 from dataclasses import FrozenInstanceError, replace
+from fractions import Fraction
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -24,7 +25,7 @@ def config():
     # Small artificial buckets keep every expected projection hand-checkable.
     return TimeSyncConfig(
         timer_convention=TimerConvention(0, TimerDirection.COUNT_UP, 1_000),
-        confidence_floor=0.8,
+        confidence_floor=Fraction(4, 5),
         acquisition_residual_limit_ns=6_000,
         tracking_residual_limit_ns=1_500,
         acquisition_consensus_count=2,
@@ -293,6 +294,24 @@ def test_acquisition_spread_is_wider_than_tracking_spread(config):
     assert result.decision.applied_correction_ns == 900
 
 
+def test_acquisition_waits_for_tracking_range_after_multiple_limited_corrections(config):
+    outcomes = observe_sequence(config, [
+        observation(1_000, 6), observation(2_000, 7),
+        observation(7_000, 12), observation(8_000, 13),
+        observation(13_000, 18), observation(14_000, 19),
+    ])
+
+    assert outcomes[1].decision.disposition is TimeSyncDisposition.ACCEPT_WITH_LIMIT
+    assert outcomes[1].sync_state.health is SyncHealth.ACQUIRING
+    assert outcomes[1].sync_state.stable_acceptance_count == 0
+    assert outcomes[3].decision.disposition is TimeSyncDisposition.ACCEPT_WITH_LIMIT
+    assert outcomes[3].sync_state.health is SyncHealth.ACQUIRING
+    assert outcomes[3].sync_state.stable_acceptance_count == 0
+    assert outcomes[5].decision.disposition is TimeSyncDisposition.ACCEPT
+    assert outcomes[5].sync_state.health is SyncHealth.SYNCED
+    assert outcomes[5].sync_state.stable_acceptance_count == 1
+
+
 @pytest.mark.parametrize("capture", [3_000, 6_000])
 def test_new_slew_replaces_only_future_schedule_and_preserves_history(config, capture):
     initial = acquired(config)
@@ -347,6 +366,36 @@ def test_equivalent_integer_slew_does_not_advance_clock_revision_or_update_time(
             (4_001, 4_002, 4_003, 6_002, 8_002, 10**18)] == [
         4_000, 4_001, 4_001, 6_000, 8_000, 10**18 - 2,
     ]
+
+
+def test_equivalent_minus_three_then_minus_two_slew_preserves_revision(config):
+    original = ClockModelState.initial(0)
+    original = original.append_continuous_segment(100, 2, 5)
+    original = original.append_continuous_segment(105, 1, 1)
+    state = SyncState(
+        health=SyncHealth.SYNCED,
+        clock_revision=4,
+        last_clock_update_monotonic_ns=100,
+    )
+    result = TimeSynchronizer().observe(
+        original,
+        state,
+        observation(101, 97),
+        replace(
+            config,
+            timer_convention=TimerConvention(0, TimerDirection.COUNT_UP, 1),
+            tracking_consensus_count=1,
+            tracking_residual_limit_ns=2,
+            deadband_ns=0,
+            max_correction_ns=2,
+            slew_duration_ns=5,
+        ),
+    )
+
+    assert result.decision.requested_correction_ns == -2
+    assert result.resulting_clock_state == original
+    assert result.sync_state.clock_revision == 4
+    assert result.sync_state.last_clock_update_monotonic_ns == 100
 
 
 @pytest.mark.parametrize("initial_offset, max_correction, capture, expected_next", [
@@ -452,8 +501,7 @@ def test_config_rejects_noninteger_timing_and_counts(config, field, invalid):
     {"stability_count": 0}, {"slew_duration_ns": 0}, {"max_correction_ns": -1},
     {"deadband_ns": -1}, {"tracking_residual_limit_ns": -1},
     {"acquisition_residual_spread_ns": -1}, {"tracking_residual_spread_ns": -1},
-    {"confidence_floor": float("nan")}, {"confidence_floor": float("inf")},
-    {"confidence_floor": -0.1}, {"confidence_floor": 1.1},
+    {"confidence_floor": Fraction(-1, 10)}, {"confidence_floor": Fraction(11, 10)},
     {"tracking_residual_limit_ns": 6_001}, {"hard_outlier_ns": 5_999},
     {"tracking_residual_spread_ns": 101}, {"deadband_ns": 1_501},
     {"allowed_phase_hints": ("normal", "normal")}, {"allowed_phase_hints": ("",)},
@@ -461,3 +509,9 @@ def test_config_rejects_noninteger_timing_and_counts(config, field, invalid):
 def test_config_rejects_invalid_policy(config, changes):
     with pytest.raises(ValueError):
         replace(config, **changes)
+
+
+@pytest.mark.parametrize("invalid", [0.8, 1, True])
+def test_config_rejects_noncanonical_confidence_floor(config, invalid):
+    with pytest.raises(TypeError, match="Fraction"):
+        replace(config, confidence_floor=invalid)

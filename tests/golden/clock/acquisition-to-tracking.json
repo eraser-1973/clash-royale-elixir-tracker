@@ -11,12 +11,15 @@
     ]
   },
   "synchronizer_config": {
+    "schema_version": 1,
+    "config_kind": "time_sync",
+    "config_version": "golden-sync-policy-v1",
     "timer_convention": {
       "origin_match_ns": 0,
       "direction": "count_up",
       "second_bucket_ns": 1000
     },
-    "confidence_floor": 0.8,
+    "confidence_floor": {"numerator": 4, "denominator": 5},
     "acquisition_residual_limit_ns": 6000,
     "tracking_residual_limit_ns": 1500,
     "acquisition_consensus_count": 3,

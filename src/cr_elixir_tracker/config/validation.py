@@ -4,10 +4,14 @@ from collections.abc import Mapping
 from enum import Enum
 from hashlib import sha256
 import json
+from fractions import Fraction
 
 from cr_elixir_tracker.domain.cards import CardCatalog, CardDefinition, CardType
 from cr_elixir_tracker.domain.rules import GameRuleSet, MatchPhase, RegenerationModel
 from cr_elixir_tracker.domain.time_values import RationalRate
+from cr_elixir_tracker.domain.clock import TimerConvention, TimerDirection
+
+from .sync import TimeSyncConfig
 
 
 SCHEMA_VERSION = 1
@@ -75,6 +79,51 @@ def validate_game_rules(mapping: Mapping[str, object]) -> GameRuleSet:
         phases,
         _required_int(mapping, "maximum_match_time_ns"),
         _regeneration_model(mapping),
+    )
+
+
+def validate_time_sync_config(mapping: Mapping[str, object]) -> TimeSyncConfig:
+    """Build synchronization policy from an integer-only canonical mapping."""
+    validate_schema_version(mapping)
+    if _required_string(mapping, "config_kind") != "time_sync":
+        raise ValueError("config_kind must be time_sync")
+    _required_string(mapping, "config_version")
+    timer = _mapping(mapping.get("timer_convention"), "timer_convention")
+    confidence = _mapping(mapping.get("confidence_floor"), "confidence_floor")
+    try:
+        direction = TimerDirection(_required_string(timer, "direction"))
+    except ValueError as error:
+        raise ValueError("timer direction is not supported") from error
+    denominator = _required_int(confidence, "denominator")
+    if denominator <= 0:
+        raise ValueError("confidence_floor denominator must be positive")
+    return TimeSyncConfig(
+        timer_convention=TimerConvention(
+            _required_int(timer, "origin_match_ns"),
+            direction,
+            _required_int(timer, "second_bucket_ns"),
+        ),
+        confidence_floor=Fraction(
+            _required_int(confidence, "numerator"), denominator
+        ),
+        acquisition_residual_limit_ns=_required_int(
+            mapping, "acquisition_residual_limit_ns"
+        ),
+        tracking_residual_limit_ns=_required_int(mapping, "tracking_residual_limit_ns"),
+        acquisition_consensus_count=_required_int(mapping, "acquisition_consensus_count"),
+        tracking_consensus_count=_required_int(mapping, "tracking_consensus_count"),
+        acquisition_residual_spread_ns=_required_int(
+            mapping, "acquisition_residual_spread_ns"
+        ),
+        tracking_residual_spread_ns=_required_int(
+            mapping, "tracking_residual_spread_ns"
+        ),
+        deadband_ns=_required_int(mapping, "deadband_ns"),
+        hard_outlier_ns=_required_int(mapping, "hard_outlier_ns"),
+        max_correction_ns=_required_int(mapping, "max_correction_ns"),
+        slew_duration_ns=_required_int(mapping, "slew_duration_ns"),
+        stability_count=_required_int(mapping, "stability_count"),
+        allowed_phase_hints=tuple(_required_string_list(mapping, "allowed_phase_hints")),
     )
 
 
@@ -149,3 +198,10 @@ def _required_bool(mapping: Mapping[str, object], field_name: str) -> bool:
     if not isinstance(value, bool):
         raise ValueError(f"{field_name} is required and must be a boolean")
     return value
+
+
+def _required_string_list(mapping: Mapping[str, object], field_name: str) -> list[str]:
+    values = _required_list(mapping, field_name)
+    if any(type(value) is not str for value in values):
+        raise ValueError(f"{field_name} must contain only strings")
+    return values

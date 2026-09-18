@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from cr_elixir_tracker.config.loader import load_versioned_yaml
+from cr_elixir_tracker.config.sync import TimeSyncConfig
 from cr_elixir_tracker.config.validation import (
     canonical_hash,
     validate_card_catalog,
@@ -221,6 +222,7 @@ def test_example_configs_load_as_versioned_and_hashed():
     root = Path(__file__).parents[3]
     cards = load_versioned_yaml(root / "configs" / "cards.example.yaml")
     rules = load_versioned_yaml(root / "configs" / "standard-1v1-friendly.example.yaml")
+    sync = load_versioned_yaml(root / "configs" / "time-sync.example.yaml")
 
     assert cards.schema_version == rules.schema_version == 1
     assert cards.content_hash == canonical_hash(cards.data)
@@ -229,3 +231,58 @@ def test_example_configs_load_as_versioned_and_hashed():
     assert len(cards.card_catalog.enabled_cards) == 8
     assert rules.game_rules is not None
     assert rules.game_rules.phase_at(0).name == "configured_normal"
+    assert sync.time_sync_config is not None
+    assert sync.time_sync_config.confidence_floor == Fraction(4, 5)
+
+
+def test_time_sync_config_loads_from_versioned_canonical_integer_representation(tmp_path):
+    config_path = tmp_path / "time-sync.yaml"
+    config_path.write_text(
+        """
+schema_version: 1
+config_kind: time_sync
+config_version: sync-policy-v1
+timer_convention:
+  origin_match_ns: 0
+  direction: count_up
+  second_bucket_ns: 1000
+confidence_floor:
+  numerator: 4
+  denominator: 5
+acquisition_residual_limit_ns: 6000
+tracking_residual_limit_ns: 1500
+acquisition_consensus_count: 2
+tracking_consensus_count: 2
+acquisition_residual_spread_ns: 100
+tracking_residual_spread_ns: 50
+deadband_ns: 0
+hard_outlier_ns: 10000
+max_correction_ns: 2000
+slew_duration_ns: 4000
+stability_count: 1
+allowed_phase_hints: [normal, double, triple]
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    loaded = load_versioned_yaml(config_path)
+
+    assert loaded.schema_version == 1
+    assert loaded.data["config_version"] == "sync-policy-v1"
+    assert loaded.content_hash == canonical_hash(loaded.data)
+    assert loaded.time_sync_config == TimeSyncConfig(
+        timer_convention=loaded.time_sync_config.timer_convention,
+        confidence_floor=Fraction(4, 5),
+        acquisition_residual_limit_ns=6000,
+        tracking_residual_limit_ns=1500,
+        acquisition_consensus_count=2,
+        tracking_consensus_count=2,
+        acquisition_residual_spread_ns=100,
+        tracking_residual_spread_ns=50,
+        deadband_ns=0,
+        hard_outlier_ns=10000,
+        max_correction_ns=2000,
+        slew_duration_ns=4000,
+        stability_count=1,
+        allowed_phase_hints=("normal", "double", "triple"),
+    )

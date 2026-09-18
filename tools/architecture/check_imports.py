@@ -30,6 +30,7 @@ DEFAULT_IMPORT_RULES: dict[str, set[str]] = {
         "cr_elixir_tracker.workers",
         "cr_elixir_tracker.persistence",
         "cr_elixir_tracker.ui",
+        "cr_elixir_tracker.domain",
     },
     "cr_elixir_tracker.application": {
         "PySide6",

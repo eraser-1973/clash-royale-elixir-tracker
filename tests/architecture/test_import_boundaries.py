@@ -44,6 +44,22 @@ def test_current_source_tree_obeys_default_import_boundaries() -> None:
 
 
 @pytest.mark.architecture
+def test_default_rules_forbid_vision_importing_domain(tmp_path: Path) -> None:
+    module = tmp_path / "cr_elixir_tracker" / "vision" / "bad.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "from cr_elixir_tracker.domain import clock\n",
+        encoding="utf-8",
+    )
+
+    violations = check_import_boundaries(tmp_path, DEFAULT_IMPORT_RULES)
+
+    assert [violation.imported_name for violation in violations] == [
+        "cr_elixir_tracker.domain.clock"
+    ]
+
+
+@pytest.mark.architecture
 def test_relative_imports_have_deterministic_location_evidence(tmp_path: Path) -> None:
     """Relative imports are resolved and violations are path/line ordered."""
     package = tmp_path / "cr_elixir_tracker"
