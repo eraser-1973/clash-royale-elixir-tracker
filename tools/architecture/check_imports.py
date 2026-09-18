@@ -76,17 +76,16 @@ def check_import_boundaries(
             ast.walk(tree),
             key=lambda item: (getattr(item, "lineno", -1), getattr(item, "col_offset", -1)),
         ):
-            imported_names = _imported_names(node, importing_package)
-            for imported_name in imported_names:
-                if any(_is_same_or_child(imported_name, name) for name in forbidden):
-                    violations.append(
-                        ImportViolation(
-                            source_path=source_path,
-                            importing_module=importing_module,
-                            imported_name=imported_name,
-                            line_number=node.lineno,
-                        )
+            candidates = _imported_names(node, importing_package)
+            for imported_name in _reported_candidates(candidates, forbidden):
+                violations.append(
+                    ImportViolation(
+                        source_path=source_path,
+                        importing_module=importing_module,
+                        imported_name=imported_name,
+                        line_number=node.lineno,
                     )
+                )
 
     return tuple(violations)
 
@@ -118,11 +117,34 @@ def _imported_names(node: ast.AST, importing_package: str) -> tuple[str, ...]:
         return tuple(alias.name for alias in node.names)
     if isinstance(node, ast.ImportFrom):
         imported_module = _resolve_from_import(node, importing_package)
-        if imported_module and node.module:
-            return (imported_module,)
         if imported_module:
-            return tuple(f"{imported_module}.{alias.name}" for alias in node.names)
+            if any(alias.name == "*" for alias in node.names):
+                return (imported_module,)
+            children = tuple(f"{imported_module}.{alias.name}" for alias in node.names)
+            return (imported_module, *children)
     return ()
+
+
+def _reported_candidates(candidates: tuple[str, ...], forbidden: set[str]) -> tuple[str, ...]:
+    matching_rules = {
+        candidate: {
+            forbidden_name
+            for forbidden_name in forbidden
+            if _is_same_or_child(candidate, forbidden_name)
+        }
+        for candidate in dict.fromkeys(candidates)
+    }
+    return tuple(
+        candidate
+        for candidate, rules in matching_rules.items()
+        if rules
+        and not any(
+            candidate != other
+            and _is_same_or_child(other, candidate)
+            and rules.intersection(other_rules)
+            for other, other_rules in matching_rules.items()
+        )
+    )
 
 
 def _resolve_from_import(node: ast.ImportFrom, importing_package: str) -> str:

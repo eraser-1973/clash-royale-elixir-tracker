@@ -31,7 +31,7 @@ def test_domain_cannot_import_ui_or_infrastructure(tmp_path: Path) -> None:
 
     assert [violation.imported_name for violation in violations] == [
         "PySide6",
-        "cr_elixir_tracker.persistence",
+        "cr_elixir_tracker.persistence.audit",
     ]
 
 
@@ -73,9 +73,9 @@ def test_relative_imports_have_deterministic_location_evidence(tmp_path: Path) -
         (violation.importing_module, violation.imported_name, violation.line_number)
         for violation in violations
     ] == [
-        ("cr_elixir_tracker.domain.a", "cr_elixir_tracker.application", 2),
+        ("cr_elixir_tracker.domain.a", "cr_elixir_tracker.application.service", 2),
         ("cr_elixir_tracker.domain.a", "cv2.imgproc", 3),
-        ("cr_elixir_tracker.domain.z", "cr_elixir_tracker.application", 1),
+        ("cr_elixir_tracker.domain.z", "cr_elixir_tracker.application.service", 1),
     ]
 
 
@@ -111,5 +111,46 @@ def test_relative_imports_in_package_initializers_use_the_package_context(
     )
 
     assert [violation.imported_name for violation in violations] == [
-        "cr_elixir_tracker.application"
+        "cr_elixir_tracker.application.service"
+    ]
+
+
+@pytest.mark.architecture
+def test_from_import_children_cannot_bypass_boundaries(tmp_path: Path) -> None:
+    """Forbidden children named by ``from`` imports are checked directly."""
+    package = tmp_path / "cr_elixir_tracker"
+    domain_module = package / "domain" / "bad.py"
+    ui_module = package / "ui" / "bad.py"
+    domain_module.parent.mkdir(parents=True)
+    ui_module.parent.mkdir(parents=True)
+    domain_module.write_text(
+        "from cr_elixir_tracker import application as app, persistence, config\n"
+        "from cr_elixir_tracker.application import runtime\n"
+        "from cr_elixir_tracker.application import *\n",
+        encoding="utf-8",
+    )
+    ui_module.write_text(
+        "from cr_elixir_tracker.persistence import sqlite_store, assets\n"
+        "from ..windows import mss_capture, hotkeys\n"
+        "from ..workers import vision, persistence\n",
+        encoding="utf-8",
+    )
+
+    violations = check_import_boundaries(tmp_path, DEFAULT_IMPORT_RULES)
+
+    assert [
+        (violation.importing_module, violation.imported_name, violation.line_number)
+        for violation in violations
+    ] == [
+        ("cr_elixir_tracker.domain.bad", "cr_elixir_tracker.application", 1),
+        ("cr_elixir_tracker.domain.bad", "cr_elixir_tracker.persistence", 1),
+        ("cr_elixir_tracker.domain.bad", "cr_elixir_tracker.application.runtime", 2),
+        ("cr_elixir_tracker.domain.bad", "cr_elixir_tracker.application", 3),
+        (
+            "cr_elixir_tracker.ui.bad",
+            "cr_elixir_tracker.persistence.sqlite_store",
+            1,
+        ),
+        ("cr_elixir_tracker.ui.bad", "cr_elixir_tracker.windows.mss_capture", 2),
+        ("cr_elixir_tracker.ui.bad", "cr_elixir_tracker.workers.vision", 3),
     ]
