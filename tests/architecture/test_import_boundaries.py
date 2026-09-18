@@ -1,0 +1,115 @@
+from pathlib import Path
+
+import pytest
+
+from tools.architecture.check_imports import DEFAULT_IMPORT_RULES, check_import_boundaries
+
+
+@pytest.mark.architecture
+def test_domain_cannot_import_ui_or_infrastructure(tmp_path: Path) -> None:
+    """A domain import of framework or infrastructure code is reported."""
+    module = tmp_path / "cr_elixir_tracker" / "domain" / "bad.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "import PySide6\nfrom cr_elixir_tracker.persistence import audit\n",
+        encoding="utf-8",
+    )
+
+    violations = check_import_boundaries(
+        tmp_path,
+        {
+            "cr_elixir_tracker.domain": {
+                "PySide6",
+                "cv2",
+                "mss",
+                "sqlite3",
+                "cr_elixir_tracker.persistence",
+                "cr_elixir_tracker.application",
+            }
+        },
+    )
+
+    assert [violation.imported_name for violation in violations] == [
+        "PySide6",
+        "cr_elixir_tracker.persistence",
+    ]
+
+
+@pytest.mark.architecture
+def test_current_source_tree_obeys_default_import_boundaries() -> None:
+    """The committed source modules obey the project dependency direction."""
+    source_root = Path(__file__).parents[2] / "src"
+
+    assert check_import_boundaries(source_root, DEFAULT_IMPORT_RULES) == ()
+
+
+@pytest.mark.architecture
+def test_relative_imports_have_deterministic_location_evidence(tmp_path: Path) -> None:
+    """Relative imports are resolved and violations are path/line ordered."""
+    package = tmp_path / "cr_elixir_tracker"
+    first = package / "domain" / "a.py"
+    second = package / "domain" / "z.py"
+    first.parent.mkdir(parents=True)
+    first.write_text(
+        "import cv20\nfrom ..application import service\nimport cv2.imgproc\n",
+        encoding="utf-8",
+    )
+    second.write_text(
+        "from cr_elixir_tracker.application import service\n",
+        encoding="utf-8",
+    )
+
+    violations = check_import_boundaries(
+        tmp_path,
+        {
+            "cr_elixir_tracker.domain": {
+                "cv2",
+                "cr_elixir_tracker.application",
+            }
+        },
+    )
+
+    assert [
+        (violation.importing_module, violation.imported_name, violation.line_number)
+        for violation in violations
+    ] == [
+        ("cr_elixir_tracker.domain.a", "cr_elixir_tracker.application", 2),
+        ("cr_elixir_tracker.domain.a", "cv2.imgproc", 3),
+        ("cr_elixir_tracker.domain.z", "cr_elixir_tracker.application", 1),
+    ]
+
+
+@pytest.mark.architecture
+def test_relative_package_imports_cannot_bypass_boundaries(tmp_path: Path) -> None:
+    """A relative package import is compared as its absolute package target."""
+    module = tmp_path / "cr_elixir_tracker" / "domain" / "bad.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("from .. import application\n", encoding="utf-8")
+
+    violations = check_import_boundaries(
+        tmp_path,
+        {"cr_elixir_tracker.domain": {"cr_elixir_tracker.application"}},
+    )
+
+    assert [violation.imported_name for violation in violations] == [
+        "cr_elixir_tracker.application"
+    ]
+
+
+@pytest.mark.architecture
+def test_relative_imports_in_package_initializers_use_the_package_context(
+    tmp_path: Path,
+) -> None:
+    """Package initializers resolve relative imports from their own package."""
+    module = tmp_path / "cr_elixir_tracker" / "domain" / "__init__.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("from ..application import service\n", encoding="utf-8")
+
+    violations = check_import_boundaries(
+        tmp_path,
+        {"cr_elixir_tracker.domain": {"cr_elixir_tracker.application"}},
+    )
+
+    assert [violation.imported_name for violation in violations] == [
+        "cr_elixir_tracker.application"
+    ]
