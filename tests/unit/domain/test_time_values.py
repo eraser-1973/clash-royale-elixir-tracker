@@ -13,4 +13,3 @@ def test_rate_accrues_without_float_drift():
 def test_rate_rejects_non_positive_denominator():
     with pytest.raises(ValueError, match="positive"):
         RationalRate(1, 0)
-

@@ -10,6 +10,7 @@ from cr_elixir_tracker.domain.clock import (
     TimeSynchronizer,
     TimerConvention,
     TimerDirection,
+    _integer_mappings_are_equal,
 )
 from cr_elixir_tracker.config.sync import TimeSyncConfig
 from cr_elixir_tracker.domain.clock_facts import (
@@ -396,6 +397,88 @@ def test_equivalent_minus_three_then_minus_two_slew_preserves_revision(config):
     assert result.resulting_clock_state == original
     assert result.sync_state.clock_revision == 4
     assert result.sync_state.last_clock_update_monotonic_ns == 100
+
+
+def test_nonunit_final_tail_change_advances_revision_after_equal_finite_prefix(config):
+    original = ClockModelState.initial(0).append_continuous_segment(100, 3, 4)
+    replacement = original.append_continuous_segment(104, 1, 1)
+    # Even every finite tick checked by the old equivalence proof agrees.
+    assert [original.project(time) for time in range(100, 105)] == [100, 100, 101, 102, 103]
+    assert [replacement.project(time) for time in range(100, 105)] == [100, 100, 101, 102, 103]
+    assert original.project(108) == 106
+    assert replacement.project(108) == 107
+
+    result = TimeSynchronizer().observe(
+        original,
+        SyncState(
+            health=SyncHealth.SYNCED,
+            clock_revision=4,
+            last_clock_update_monotonic_ns=99,
+        ),
+        observation(100, 98),
+        replace(
+            config,
+            timer_convention=TimerConvention(0, TimerDirection.COUNT_UP, 1),
+            tracking_consensus_count=1,
+            slew_duration_ns=4,
+        ),
+    )
+
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.decision.requested_correction_ns == -1
+    assert result.sync_state.clock_revision == 5
+    assert result.sync_state.last_clock_update_monotonic_ns == 100
+    assert result.decision.previous_clock_revision == 4
+    assert result.decision.resulting_clock_revision == 5
+    assert result.decision.resulting_clock_state == replacement
+    assert result.resulting_clock_state == replacement
+    assert result.resulting_clock_state.project(108) == 107
+
+
+@pytest.mark.parametrize(
+    "left_rates, right_rates, start, probe, left_value, right_value, equal",
+    [
+        pytest.param(
+            ((100, 1, 2),), ((100, 1, 2), (102, 2, 4)),
+            101, 108, 104, 104, True, id="same-affine-tail-different-anchors",
+        ),
+        pytest.param(
+            ((100, 1, 2), (104, 1, 1)), ((100, 2, 3), (104, 1, 1)),
+            100, 103, 101, 102, False, id="finite-interior-differs",
+        ),
+        pytest.param(
+            ((100, 3, 4),), ((100, 3, 4), (104, 1, 1)),
+            100, 108, 106, 107, False, id="tail-rate-differs",
+        ),
+        pytest.param(
+            ((100, 1, 2),), ((100, 1, 2), (101, 1, 2)),
+            101, 102, 101, 100, False, id="tail-intercept-differs-after-equal-anchor",
+        ),
+        pytest.param(
+            ((100, 2, 5), (105, 1, 1)),
+            ((100, 2, 5), (101, 3, 5), (106, 1, 1)),
+            101, 103, 101, 101, True, id="different-affine-pieces-same-integer-mapping",
+        ),
+        pytest.param(
+            ((100, 1, 2), (104, 1, 1)), ((100, 2, 3), (104, 1, 1)),
+            110, 111, 109, 109, True, id="compare-only-from-requested-start",
+        ),
+    ],
+)
+def test_integer_mapping_equivalence_covers_finite_pieces_and_infinite_tail(
+    left_rates, right_rates, start, probe, left_value, right_value, equal,
+):
+    left = ClockModelState.initial(0)
+    for anchor, numerator, denominator in left_rates:
+        left = left.append_continuous_segment(anchor, numerator, denominator)
+    right = ClockModelState.initial(0)
+    for anchor, numerator, denominator in right_rates:
+        right = right.append_continuous_segment(anchor, numerator, denominator)
+
+    assert left.project(probe) == left_value
+    assert right.project(probe) == right_value
+    assert _integer_mappings_are_equal(left, right, start) is equal
+    assert _integer_mappings_are_equal(right, left, start) is equal
 
 
 @pytest.mark.parametrize("initial_offset, max_correction, capture, expected_next", [

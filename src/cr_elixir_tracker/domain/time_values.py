@@ -29,4 +29,3 @@ class RationalRate:
         return RationalAmount(
             Fraction(self.units_numerator * elapsed_ns, self.nanoseconds_denominator)
         )
-

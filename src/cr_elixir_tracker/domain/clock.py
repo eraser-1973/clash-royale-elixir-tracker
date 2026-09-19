@@ -347,12 +347,18 @@ def _integer_mappings_are_equal(
 ) -> bool:
     """Conservatively prove equal integer projections without scanning time ticks.
 
-    Slew schedules have a final unit-rate segment.  Projection minus monotonic
-    time is monotone within each non-unit segment, so equal constant endpoint
-    offsets prove an entire range at once.  Ranges containing offset changes
-    are bisected; equal affine segments are accepted directly.  This remains
-    exact: an unproved range is never treated as equal.
+    Final tails need equal rational rates and intercepts: unequal rates diverge,
+    and with reduced rate p/q, integer anchors put intercepts on the 1/q grid.
+    Every residue modulo q recurs, so distinct intercepts eventually give
+    distinct integer floors, even if projections agree at the final anchor.
+
+    On each finite piece, projection minus monotonic time is monotone, so equal
+    constant endpoint offsets prove that range.  Other ranges are bisected;
+    equal affine segments are accepted directly.  This preserves equivalence
+    of different affine pieces when all their integer projections agree.
     """
+    if not _segments_share_exact_affine_projection(left.segments[-1], right.segments[-1]):
+        return False
     end_ns = max(left.segments[-1].monotonic_anchor_ns,
                  right.segments[-1].monotonic_anchor_ns)
     if left.project(end_ns) != right.project(end_ns):
