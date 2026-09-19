@@ -1,9 +1,13 @@
 from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
+from pathlib import Path
+import sys
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
+from cr_elixir_tracker.config.loader import load_versioned_yaml
+from cr_elixir_tracker.domain import clock as clock_module
 from cr_elixir_tracker.domain.clock import (
     SyncHealth,
     SyncState,
@@ -15,6 +19,7 @@ from cr_elixir_tracker.domain.clock import (
 from cr_elixir_tracker.config.sync import TimeSyncConfig
 from cr_elixir_tracker.domain.clock_facts import (
     ClockModelState,
+    ClockSegment,
     OcrObservationFact,
     TimeSyncDisposition,
 )
@@ -521,6 +526,82 @@ def test_equivalent_slew_check_handles_huge_duration_without_tick_enumeration(co
     assert result.sync_state.last_clock_update_monotonic_ns == 2_002
     assert result.resulting_clock_state == initial.resulting_clock_state
     assert result.resulting_clock_state.project(10**20) == 10**20 - 2
+
+
+@pytest.mark.parametrize("scale", [1, 10**50], ids=["example-policy", "huge-equivalent-policy"])
+def test_large_floor_equivalent_slew_preserves_revision_with_bounded_proof_work(scale):
+    config = load_versioned_yaml(
+        Path(__file__).resolve().parents[3] / "configs" / "time-sync.example.yaml"
+    ).time_sync_config
+    if scale != 1:
+        config = replace(
+            config,
+            timer_convention=TimerConvention(0, TimerDirection.COUNT_UP, 1_000_000_000 * scale),
+            **{field: getattr(config, field) * scale for field in (
+                "acquisition_residual_limit_ns", "tracking_residual_limit_ns",
+                "acquisition_residual_spread_ns", "tracking_residual_spread_ns",
+                "deadband_ns", "hard_outlier_ns", "max_correction_ns", "slew_duration_ns",
+            )},
+        )
+    duration = 2_000_000_000 * scale
+    capture = 20_250_000_000 * scale
+    original = ClockModelState.initial(0).append_continuous_segment(
+        capture, 14 * duration + 1, 16 * duration,
+    ).append_continuous_segment(capture + duration, 1, 1)
+    # For 0 <= x <= duration the old rate adds x/(16*duration) <= 1/16
+    # to 7*x/8, whose fractional part is at most 7/8. Thus every floor,
+    # including both boundaries and the continuing unit tail, is identical.
+    pending = TimeSynchronizer().observe(
+        original,
+        SyncState(
+            health=SyncHealth.SYNCED,
+            clock_revision=4,
+            last_clock_update_monotonic_ns=20_150_000_000 * scale,
+        ),
+        observation(capture - 50_000_000 * scale, 19),
+        config,
+    )
+    assert pending.decision.reason == "REJECT_INSUFFICIENT_CONSENSUS"
+    proof_steps = 0
+
+    def bound_clock_work(frame, event, arg):
+        nonlocal proof_steps
+        if event == "line" and frame.f_code.co_filename == clock_module.__file__:
+            proof_steps += 1
+            assert proof_steps <= 10_000, "clock proof exceeded 10,000 Python steps"
+        return bound_clock_work
+
+    previous_trace = sys.gettrace()
+    try:
+        sys.settrace(bound_clock_work)
+        result = TimeSynchronizer().observe(
+            original, pending.sync_state, observation(capture, 19), config,
+        )
+    finally:
+        sys.settrace(previous_trace)
+
+    assert 0 < proof_steps <= 10_000
+    assert result.decision.disposition is TimeSyncDisposition.ACCEPT
+    assert result.decision.requested_correction_ns == -250_000_000 * scale
+    assert result.decision.applied_correction_ns == -250_000_000 * scale
+    assert result.resulting_clock_state == original
+    assert result.decision.resulting_clock_state == original
+    assert result.sync_state.clock_revision == 4
+    assert result.decision.previous_clock_revision == result.decision.resulting_clock_revision == 4
+    assert result.sync_state.last_clock_update_monotonic_ns == 20_150_000_000 * scale
+    assert result.sync_state.last_accepted_observation_capture_time == capture
+    assert result.sync_state.last_success_monotonic_ns == capture
+
+
+def test_finite_floor_equivalence_rejects_cancelling_interior_differences():
+    left = ClockModelState((ClockSegment(0, 0, 1, 3), ClockSegment(8, 2, 1, 1)))
+    right = ClockModelState((ClockSegment(-3, 0, 1, 5), ClockSegment(8, 2, 1, 1)))
+    # The two affine pieces cross at 4.5. Equal endpoints and equal whole
+    # sums (both 9) hide opposite one-nanosecond errors at x=2 and x=6.
+    assert [left.project(time) for time in range(9)] == [0, 0, 0, 1, 1, 1, 2, 2, 2]
+    assert [right.project(time) for time in range(9)] == [0, 0, 1, 1, 1, 1, 1, 2, 2]
+    assert not _integer_mappings_are_equal(left, right, 0)
+    assert not _integer_mappings_are_equal(right, left, 0)
 
 
 def test_ocr_disappearance_requires_no_clock_mutation(config):

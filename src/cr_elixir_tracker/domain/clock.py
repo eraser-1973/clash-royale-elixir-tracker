@@ -345,17 +345,17 @@ def _slew_clock(
 def _integer_mappings_are_equal(
     left: ClockModelState, right: ClockModelState, start_ns: int
 ) -> bool:
-    """Conservatively prove equal integer projections without scanning time ticks.
+    """Prove equal integer projections without scanning time ticks.
 
     Final tails need equal rational rates and intercepts: unequal rates diverge,
     and with reduced rate p/q, integer anchors put intercepts on the 1/q grid.
     Every residue modulo q recurs, so distinct intercepts eventually give
     distinct integer floors, even if projections agree at the final anchor.
 
-    On each finite piece, projection minus monotonic time is monotone, so equal
-    constant endpoint offsets prove that range.  Other ranges are bisected;
-    equal affine segments are accepted directly.  This preserves equivalence
-    of different affine pieces when all their integer projections agree.
+    Split at all segment anchors and compare each finite affine pair using
+    exact floor sums on either side of its crossing. Each pair costs O(log M)
+    integer arithmetic steps, where M bounds the rate denominators; the number
+    of pieces depends on segment count, never on the number of time ticks.
     """
     if not _segments_share_exact_affine_projection(left.segments[-1], right.segments[-1]):
         return False
@@ -380,6 +380,14 @@ def _integer_mappings_are_equal(
 def _equal_integer_projection_range(
     left: ClockModelState, right: ClockModelState, lower: int, upper: int
 ) -> bool:
+    """Compare a closed range with no segment anchors in its interior.
+
+    Continuity makes the active pieces valid at the upper endpoint too. Two
+    rational affine pieces cross at most once. On each side their difference
+    has one sign, so their floor differences have that same weak sign. Equal
+    floor sums on BOTH sides therefore imply equality at every integer tick;
+    checking only the unsplit sum could hide cancelling interior differences.
+    """
     if left.project(lower) != right.project(lower):
         return False
     if left.project(upper) != right.project(upper):
@@ -390,15 +398,56 @@ def _equal_integer_projection_range(
     right_segment = _active_segment(right, lower)
     if _segments_share_exact_affine_projection(left_segment, right_segment):
         return True
-    left_offsets = (left.project(lower) - lower, left.project(upper) - upper)
-    right_offsets = (right.project(lower) - lower, right.project(upper) - upper)
-    if left_offsets[0] == left_offsets[1] and right_offsets[0] == right_offsets[1]:
-        return True
-    middle = (lower + upper) // 2
-    return (
-        _equal_integer_projection_range(left, right, lower, middle)
-        and _equal_integer_projection_range(left, right, middle, upper)
+    left_numerator, left_denominator = (
+        left_segment.rate_numerator, left_segment.rate_denominator
     )
+    right_numerator, right_denominator = (
+        right_segment.rate_numerator, right_segment.rate_denominator
+    )
+    left_base = (left_segment.match_anchor_ns * left_denominator
+                 + (lower - left_segment.monotonic_anchor_ns) * left_numerator)
+    right_base = (right_segment.match_anchor_ns * right_denominator
+                  + (lower - right_segment.monotonic_anchor_ns) * right_numerator)
+    slope = left_numerator * right_denominator - right_numerator * left_denominator
+    offset = left_base * right_denominator - right_base * left_denominator
+    count = upper - lower + 1
+    # x is relative to lower. Split after floor(-offset/slope), also for a
+    # negative slope; an exact crossing belongs to the first range harmlessly.
+    split = min(count, max(0, (-offset) // slope + 1)) if slope else 0
+    for start, stop in ((0, split), (split, count)):
+        if start == stop:
+            continue
+        if _sum_floor_affine(
+            stop - start, left_numerator, left_denominator,
+            left_base + start * left_numerator,
+        ) != _sum_floor_affine(
+            stop - start, right_numerator, right_denominator,
+            right_base + start * right_numerator,
+        ):
+            return False
+    return True
+
+
+def _sum_floor_affine(count: int, numerator: int, denominator: int, offset: int) -> int:
+    """Sum floor((numerator*x + offset)/denominator) for 0 <= x < count.
+
+    Peel off whole slope/offset quotients, then transpose the remaining
+    lattice-point count under the line. The invariant is that total plus the
+    remaining floor sum equals the original sum. The modulus/slope swap is a
+    Euclidean step, so this takes O(log denominator) arithmetic steps and O(1)
+    integer variables, independent of count. divmod also handles negative
+    offsets exactly. Callers supply positive numerator and denominator.
+    """
+    total = 0
+    while True:
+        whole_slope, numerator = divmod(numerator, denominator)
+        whole_offset, offset = divmod(offset, denominator)
+        total += whole_slope * count * (count - 1) // 2 + whole_offset * count
+        height = numerator * count + offset
+        if height < denominator:
+            return total
+        count, offset = divmod(height, denominator)
+        numerator, denominator = denominator, numerator
 
 
 def _active_segment(model: ClockModelState, monotonic_ns: int) -> ClockSegment:
