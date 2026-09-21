@@ -78,6 +78,96 @@ def decision() -> DetectionDecisionFact:
     )
 
 
+@pytest.fixture
+def review_action() -> UserReviewActionFact:
+    return UserReviewActionFact(
+        session_id=SESSION_ID,
+        generation=1,
+        runtime_sequence=3,
+        action_id=ACTION_ID,
+        event_id=EVENT_ID,
+        decision_id=DECISION_ID,
+        occurred_monotonic_ns=1_300,
+        confirmed=True,
+        action_config_ref="ui-v1",
+        source_command_id="command-review-1",
+    )
+
+
+@pytest.fixture
+def correction() -> UserCorrectionFact:
+    return UserCorrectionFact(
+        session_id=SESSION_ID,
+        generation=1,
+        runtime_sequence=4,
+        action_id=ACTION_ID,
+        event_id=EVENT_ID,
+        occurred_monotonic_ns=1_400,
+        replacement_card_id="knight",
+        corrected_match_time_ns=9_000_000_000,
+        action_config_ref="ui-v1",
+        source_command_id="command-correct-1",
+    )
+
+
+@pytest.fixture
+def manual_event() -> ManualEventAddedFact:
+    return ManualEventAddedFact(
+        session_id=SESSION_ID,
+        generation=1,
+        runtime_sequence=5,
+        action_id=ACTION_ID,
+        event_id=EVENT_ID,
+        occurred_monotonic_ns=1_500,
+        card_id="knight",
+        effective_match_time_ns=8_000_000_000,
+        action_config_ref="ui-v1",
+        source_command_id="command-manual-1",
+    )
+
+
+@pytest.fixture
+def withdrawal() -> EventWithdrawalFact:
+    return EventWithdrawalFact(
+        session_id=SESSION_ID,
+        generation=1,
+        runtime_sequence=6,
+        action_id=ACTION_ID,
+        event_id=EVENT_ID,
+        occurred_monotonic_ns=1_600,
+        action_config_ref="ui-v1",
+        source_command_id="command-withdraw-1",
+    )
+
+
+@pytest.fixture
+def restoration() -> EventRestoredFact:
+    return EventRestoredFact(
+        session_id=SESSION_ID,
+        generation=1,
+        runtime_sequence=7,
+        action_id=ACTION_ID,
+        event_id=EVENT_ID,
+        occurred_monotonic_ns=1_700,
+        action_config_ref="ui-v1",
+        source_command_id="command-restore-1",
+    )
+
+
+@pytest.fixture
+def revert_action() -> UserActionRevertedFact:
+    return UserActionRevertedFact(
+        session_id=SESSION_ID,
+        generation=1,
+        runtime_sequence=8,
+        action_id=ACTION_ID,
+        target_action_id=TARGET_ACTION_ID,
+        occurred_monotonic_ns=1_800,
+        action_config_ref="ui-v1",
+        source_command_id="command-revert-1",
+    )
+
+
 def test_raw_detection_is_immutable_and_slotted(raw_detection):
     assert raw_detection.predicted_card_id == "fireball"
     assert raw_detection.estimated_play_monotonic_ns == 1_000
@@ -87,6 +177,27 @@ def test_raw_detection_is_immutable_and_slotted(raw_detection):
 
     with pytest.raises(FrozenInstanceError):
         raw_detection.predicted_card_id = "knight"
+
+
+@pytest.mark.parametrize(
+    "fact_fixture_name",
+    [
+        "raw_detection",
+        "decision",
+        "review_action",
+        "correction",
+        "manual_event",
+        "withdrawal",
+        "restoration",
+        "revert_action",
+    ],
+)
+def test_each_fact_is_independently_frozen_and_slotted(request, fact_fixture_name):
+    fact = request.getfixturevalue(fact_fixture_name)
+
+    assert not hasattr(fact, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        fact.runtime_sequence = 999
 
 
 def test_fact_types_are_independent_dataclasses_without_a_fact_base():
@@ -358,3 +469,237 @@ def test_revert_rejects_wrong_typed_target_id():
             action_config_ref="ui-v1",
             source_command_id="command-revert-1",
         )
+
+
+@pytest.mark.parametrize(
+    ("fact_fixture_name", "field", "expected_type_name"),
+    [
+        ("raw_detection", "session_id", "SessionId"),
+        ("raw_detection", "detection_id", "DetectionId"),
+        ("decision", "session_id", "SessionId"),
+        ("decision", "decision_id", "DecisionId"),
+        ("decision", "detection_id", "DetectionId"),
+        ("decision", "event_id", "EventId"),
+        ("review_action", "session_id", "SessionId"),
+        ("review_action", "action_id", "ActionId"),
+        ("review_action", "event_id", "EventId"),
+        ("review_action", "decision_id", "DecisionId"),
+        ("correction", "session_id", "SessionId"),
+        ("correction", "action_id", "ActionId"),
+        ("correction", "event_id", "EventId"),
+        ("manual_event", "session_id", "SessionId"),
+        ("manual_event", "action_id", "ActionId"),
+        ("manual_event", "event_id", "EventId"),
+        ("withdrawal", "session_id", "SessionId"),
+        ("withdrawal", "action_id", "ActionId"),
+        ("withdrawal", "event_id", "EventId"),
+        ("restoration", "session_id", "SessionId"),
+        ("restoration", "action_id", "ActionId"),
+        ("restoration", "event_id", "EventId"),
+        ("revert_action", "session_id", "SessionId"),
+        ("revert_action", "action_id", "ActionId"),
+        ("revert_action", "target_action_id", "ActionId"),
+    ],
+)
+def test_each_typed_id_field_rejects_an_untyped_value(
+    request, fact_fixture_name, field, expected_type_name
+):
+    fact = request.getfixturevalue(fact_fixture_name)
+
+    with pytest.raises(TypeError, match=rf"{field}.*{expected_type_name}"):
+        replace(fact, **{field: "not-a-typed-id"})
+
+
+@pytest.mark.parametrize("fact_fixture_name", ["raw_detection", "decision"])
+@pytest.mark.parametrize(
+    "field",
+    ["event_confidence", "card_confidence", "combined_confidence"],
+)
+@pytest.mark.parametrize("invalid", [True, 0.5])
+def test_every_confidence_component_rejects_bool_and_float(
+    request, fact_fixture_name, field, invalid
+):
+    fact = request.getfixturevalue(fact_fixture_name)
+
+    with pytest.raises(TypeError, match=field):
+        replace(fact, **{field: invalid})
+
+
+@pytest.mark.parametrize("field", ["auto_accept_threshold", "review_threshold"])
+@pytest.mark.parametrize("invalid", [True, 0.5])
+def test_decision_thresholds_reject_bool_and_float(decision, field, invalid):
+    with pytest.raises(TypeError, match=field):
+        replace(decision, **{field: invalid})
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid", "error", "message"),
+    [
+        ("generation", True, TypeError, "generation.*integer"),
+        ("generation", 0, ValueError, "generation.*positive"),
+        ("runtime_sequence", True, TypeError, "runtime_sequence.*integer"),
+        ("runtime_sequence", 0, ValueError, "runtime_sequence.*positive"),
+        (
+            "decided_at_monotonic_ns",
+            True,
+            TypeError,
+            "decided_at_monotonic_ns.*integer",
+        ),
+        (
+            "decided_at_monotonic_ns",
+            -1,
+            ValueError,
+            "decided_at_monotonic_ns.*non-negative",
+        ),
+        ("route", 1, TypeError, "route.*string"),
+        ("route", "UNKNOWN", ValueError, "route.*known"),
+        ("policy_ref", " ", ValueError, "policy_ref.*non-empty"),
+        ("structural_valid", 1, TypeError, "structural_valid.*boolean"),
+        ("auto_blocking_warnings", ["gap"], TypeError, "warnings.*tuple"),
+        (
+            "duplicate_of_detection_id",
+            "detection",
+            TypeError,
+            "duplicate_of_detection_id.*DetectionId",
+        ),
+        ("source_command_id", "", ValueError, "source_command_id.*non-empty"),
+    ],
+)
+def test_decision_rejects_each_schema_specific_invalid_value(
+    decision, field, invalid, error, message
+):
+    with pytest.raises(error, match=message):
+        replace(decision, **{field: invalid})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "event_confidence",
+        "card_confidence",
+        "combined_confidence",
+        "auto_accept_threshold",
+        "review_threshold",
+    ],
+)
+@pytest.mark.parametrize("invalid", [Fraction(-1, 100), Fraction(101, 100)])
+def test_every_decision_score_and_threshold_is_bounded(decision, field, invalid):
+    with pytest.raises(ValueError, match=field):
+        replace(decision, **{field: invalid})
+
+
+def test_decision_rejects_thresholds_in_reverse_order(decision):
+    with pytest.raises(ValueError, match="review_threshold.*not exceed"):
+        replace(
+            decision,
+            review_threshold=Fraction(4, 5),
+            auto_accept_threshold=Fraction(3, 5),
+        )
+
+
+@pytest.mark.parametrize("invalid", [1, "yes", None])
+def test_review_action_requires_boolean_confirmation(review_action, invalid):
+    with pytest.raises(TypeError, match="confirmed.*boolean"):
+        replace(review_action, confirmed=invalid)
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid", "error", "message"),
+    [
+        ("replacement_card_id", " ", ValueError, "replacement_card_id.*non-empty"),
+        (
+            "corrected_match_time_ns",
+            True,
+            TypeError,
+            "corrected_match_time_ns.*integer",
+        ),
+        (
+            "corrected_match_time_ns",
+            -1,
+            ValueError,
+            "corrected_match_time_ns.*non-negative",
+        ),
+    ],
+)
+def test_correction_rejects_invalid_replacement_values(
+    correction, field, invalid, error, message
+):
+    with pytest.raises(error, match=message):
+        replace(correction, **{field: invalid})
+
+
+def test_correction_rejects_missing_card_and_time(correction):
+    with pytest.raises(ValueError, match="replacement card or corrected match time"):
+        replace(
+            correction,
+            replacement_card_id=None,
+            corrected_match_time_ns=None,
+        )
+
+
+@pytest.mark.parametrize(
+    ("field", "invalid", "error", "message"),
+    [
+        ("card_id", " ", ValueError, "card_id.*non-empty"),
+        (
+            "effective_match_time_ns",
+            True,
+            TypeError,
+            "effective_match_time_ns.*integer",
+        ),
+        (
+            "effective_match_time_ns",
+            -1,
+            ValueError,
+            "effective_match_time_ns.*non-negative",
+        ),
+    ],
+)
+def test_manual_event_rejects_invalid_card_or_time(
+    manual_event, field, invalid, error, message
+):
+    with pytest.raises(error, match=message):
+        replace(manual_event, **{field: invalid})
+
+
+@pytest.mark.parametrize(
+    "fact_fixture_name",
+    [
+        "review_action",
+        "correction",
+        "manual_event",
+        "withdrawal",
+        "restoration",
+        "revert_action",
+    ],
+)
+@pytest.mark.parametrize(
+    ("field", "invalid", "error", "message"),
+    [
+        ("generation", True, TypeError, "generation.*integer"),
+        ("generation", 0, ValueError, "generation.*positive"),
+        ("runtime_sequence", True, TypeError, "runtime_sequence.*integer"),
+        ("runtime_sequence", 0, ValueError, "runtime_sequence.*positive"),
+        (
+            "occurred_monotonic_ns",
+            True,
+            TypeError,
+            "occurred_monotonic_ns.*integer",
+        ),
+        (
+            "occurred_monotonic_ns",
+            -1,
+            ValueError,
+            "occurred_monotonic_ns.*non-negative",
+        ),
+        ("action_config_ref", "", ValueError, "action_config_ref.*non-empty"),
+        ("source_command_id", "", ValueError, "source_command_id.*non-empty"),
+    ],
+)
+def test_each_user_action_rejects_invalid_common_context(
+    request, fact_fixture_name, field, invalid, error, message
+):
+    fact = request.getfixturevalue(fact_fixture_name)
+
+    with pytest.raises(error, match=message):
+        replace(fact, **{field: invalid})
