@@ -104,6 +104,18 @@ def test_unknown_card_with_strong_event_is_reviewable_but_never_automatic(
     assert decide_detection(raw, policy, context).route is DecisionRoute.PENDING_REVIEW
 
 
+@pytest.mark.parametrize("weak_field", ["card_confidence", "combined_confidence"])
+def test_unknown_card_still_requires_each_score_to_reach_review_threshold(
+    policy, context, weak_field
+):
+    raw = make_raw(
+        predicted_card_id=None,
+        **{weak_field: Fraction(599, 1000)},
+    )
+
+    assert decide_detection(raw, policy, context).route is DecisionRoute.RECORD_ONLY
+
+
 @pytest.mark.parametrize(
     "changes",
     [

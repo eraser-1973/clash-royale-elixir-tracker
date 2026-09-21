@@ -89,9 +89,6 @@ def _route_detection(
     if raw.event_confidence < policy.review_threshold:
         return DecisionRoute.RECORD_ONLY
 
-    if raw.predicted_card_id is None:
-        return DecisionRoute.PENDING_REVIEW
-
     scores = (
         raw.event_confidence,
         raw.card_confidence,
@@ -99,6 +96,9 @@ def _route_detection(
     )
     if any(score < policy.review_threshold for score in scores):
         return DecisionRoute.RECORD_ONLY
+
+    if raw.predicted_card_id is None:
+        return DecisionRoute.PENDING_REVIEW
 
     auto_blocked = (
         not raw.structural_valid
