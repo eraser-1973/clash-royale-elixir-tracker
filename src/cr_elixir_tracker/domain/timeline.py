@@ -256,12 +256,15 @@ def _resolve_event(
                 status = "USER_REJECTED"
                 acceptance_source = "USER_REJECTED"
 
+    first_card_correction_sequence: int | None = None
     for action in state.actions:
         if (
             isinstance(action, UserCorrectionFact)
             and action.action_id not in reverted_action_ids
         ):
             if action.replacement_card_id is not None:
+                if first_card_correction_sequence is None:
+                    first_card_correction_sequence = action.runtime_sequence
                 card_id = action.replacement_card_id
                 card_source = action.action_id
             if action.corrected_match_time_ns is not None:
@@ -272,6 +275,14 @@ def _resolve_event(
     # It remains reviewable so a later correction can supply the missing card.
     if eligibility == "EFFECTIVE" and card_id is None:
         eligibility = "PENDING"
+    elif (
+        eligibility == "EFFECTIVE"
+        and state.base_card_id is None
+        and first_card_correction_sequence is not None
+    ):
+        activation_sequence = max(
+            activation_sequence, first_card_correction_sequence,
+        )
 
     withdrawn = False
     restored_at_sequence: int | None = None

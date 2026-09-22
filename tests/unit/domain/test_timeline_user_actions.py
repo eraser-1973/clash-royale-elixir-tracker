@@ -273,6 +273,121 @@ def test_rejection_never_activates_and_revert_restores_pending_eligibility():
     assert [item.event_id for item in undone.view.pending_reviews] == [pending.event_id]
 
 
+def test_card_correction_first_activates_confirmed_unknown_event_in_correction_order():
+    unknown = raw(predicted_card_id=None)
+    pending = decision(unknown)
+    confirm = review(1, 1, 1, 3, True)
+    other = manual(2, 2, 4, card_id="fireball", match_time=100)
+    supply_card = correction(1, 3, 5, replacement_card_id="knight")
+
+    result = project([unknown, pending, confirm, other, supply_card])
+    corrected_event = next(
+        event for event in result.view.effective_events
+        if event.event_id == pending.event_id
+    )
+
+    assert corrected_event.activation_runtime_sequence == supply_card.runtime_sequence
+    assert corrected_event.acceptance_source_action_id == confirm.action_id
+    assert corrected_event.card_source_action_id == supply_card.action_id
+
+
+def test_newly_completed_unknown_event_sorts_after_same_time_manual_event():
+    unknown = raw(predicted_card_id=None)
+    pending = decision(unknown)
+    confirm = review(1, 1, 1, 3, True)
+    other = manual(2, 2, 4, card_id="fireball", match_time=100)
+    supply_card = correction(1, 3, 5, replacement_card_id="knight")
+
+    result = project([unknown, pending, confirm, other, supply_card])
+
+    assert [event.event_id for event in result.view.effective_events] == [
+        other.event_id,
+        pending.event_id,
+    ]
+
+
+def test_reverting_activation_correction_returns_pending_and_redo_reactivates_later():
+    unknown = raw(predicted_card_id=None)
+    pending = decision(unknown)
+    confirm = review(1, 1, 1, 3, True)
+    other = manual(2, 2, 4, card_id="fireball", match_time=100)
+    supply_card = correction(1, 3, 5, replacement_card_id="knight")
+    undo_card = revert(3, 4, 6)
+
+    undone = project([
+        unknown, pending, confirm, other, supply_card, undo_card,
+    ])
+    assert [event.event_id for event in undone.view.effective_events] == [other.event_id]
+    candidate, = undone.view.pending_reviews
+    assert (candidate.event_id, candidate.card_id) == (pending.event_id, None)
+
+    redo_card = correction(1, 5, 7, replacement_card_id="knight")
+    redone = project([
+        unknown, pending, confirm, other, supply_card, undo_card, redo_card,
+    ])
+    other_event, corrected_event = redone.view.effective_events
+    assert [other_event.event_id, corrected_event.event_id] == [
+        other.event_id,
+        pending.event_id,
+    ]
+    assert corrected_event.activation_runtime_sequence == redo_card.runtime_sequence
+    assert corrected_event.acceptance_source_action_id == confirm.action_id
+    assert corrected_event.card_source_action_id == redo_card.action_id
+
+
+def test_confirmation_rejection_then_revert_exposes_confirmation_provenance():
+    detection, pending = pending_base()
+    confirm = review(1, 1, 1, 3, True)
+    reject = review(1, 1, 2, 4, False)
+    undo_reject = revert(2, 3, 5)
+
+    before_undo = project([detection, pending, confirm, reject])
+    assert before_undo.view.effective_events == ()
+    assert before_undo.view.pending_reviews == ()
+    assert before_undo.view.recent_statuses[0].status == "USER_REJECTED"
+
+    result = project([detection, pending, confirm, reject, undo_reject])
+    event, = result.view.effective_events
+
+    assert result.view.pending_reviews == ()
+    assert result.view.recent_statuses[0].status == "USER_CONFIRMED"
+    assert event.acceptance_source == "USER_CONFIRMED"
+    assert event.acceptance_source_action_id == confirm.action_id
+    assert event.activation_runtime_sequence == confirm.runtime_sequence
+    assert [ref.record_id for ref in event.contributing_records[-3:]] == [
+        confirm.action_id,
+        reject.action_id,
+        undo_reject.action_id,
+    ]
+
+
+def test_rejection_confirmation_then_revert_exposes_rejection_status_history():
+    detection, pending = pending_base()
+    reject = review(1, 1, 1, 3, False)
+    confirm = review(1, 1, 2, 4, True)
+    undo_confirm = revert(2, 3, 5)
+
+    before_undo = project([detection, pending, reject, confirm])
+    active_confirmation, = before_undo.view.effective_events
+    assert before_undo.view.pending_reviews == ()
+    assert before_undo.view.recent_statuses[0].status == "USER_CONFIRMED"
+    assert active_confirmation.acceptance_source_action_id == confirm.action_id
+    assert active_confirmation.activation_runtime_sequence == confirm.runtime_sequence
+
+    result = project([detection, pending, reject, confirm, undo_confirm])
+
+    assert result.view.effective_events == ()
+    assert result.view.pending_reviews == ()
+    status, = result.view.recent_statuses
+    assert status.status == "USER_REJECTED"
+    assert status.runtime_sequence == undo_confirm.runtime_sequence
+    assert [ref.record_id for ref in status.contributing_records[-3:]] == [
+        reject.action_id,
+        confirm.action_id,
+        undo_confirm.action_id,
+    ]
+
+
 def test_manual_add_uses_effective_event_with_action_lineage_and_no_detection_ids():
     added = manual(1, 1, 1)
     result = project([added])
@@ -484,6 +599,10 @@ def test_correcting_to_same_time_reorders_by_original_activation_sequence():
     assert [event.event_id for event in result.view.effective_events] == [
         first_decision.event_id,
         second_decision.event_id,
+    ]
+    assert [event.activation_runtime_sequence for event in result.view.effective_events] == [
+        first_decision.runtime_sequence,
+        second_decision.runtime_sequence,
     ]
 
 
