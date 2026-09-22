@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
+import hashlib
+import json
 from typing import TypeAlias
 
 from cr_elixir_tracker.domain.clock import ClockModelState
@@ -133,17 +135,13 @@ class TimelineDiagnostic:
 
 @dataclass(frozen=True, slots=True)
 class TimelineView:
-    """The single query surface; no mutable fold indexes escape into callers.
-
-    revision/timeline_hash are explicitly uncomputed until semantic versioning
-    is implemented. None must not be interpreted as a valid revision or hash.
-    """
+    """The single query surface; no mutable fold indexes escape into callers."""
 
     effective_events: tuple[EffectivePlayEvent, ...]
     pending_reviews: tuple[PendingReviewItem, ...]
     recent_statuses: tuple[TimelineEventStatus, ...]
-    revision: int | None = None
-    timeline_hash: str | None = None
+    revision: int
+    timeline_hash: str
 
     def __post_init__(self) -> None:
         for name, item_type in (
@@ -152,6 +150,83 @@ class TimelineView:
             ("recent_statuses", TimelineEventStatus),
         ):
             object.__setattr__(self, name, _snapshot_tuple(getattr(self, name), item_type))
+        if type(self.revision) is not int:
+            raise TypeError("revision must be an integer")
+        if self.revision < 0:
+            raise ValueError("revision must be non-negative")
+        if not isinstance(self.timeline_hash, str):
+            raise TypeError("timeline_hash must be a string")
+        if (
+            len(self.timeline_hash) != 64
+            or any(character not in "0123456789abcdef" for character in self.timeline_hash)
+        ):
+            raise ValueError("timeline_hash must be a lowercase SHA-256 hex digest")
+        if self.timeline_hash != canonical_timeline_hash(self.effective_events):
+            raise ValueError("timeline_hash must match the canonical effective timeline")
+
+
+def _event_order_key(event: EffectivePlayEvent) -> tuple[int, int, str]:
+    return (
+        event.effective_match_time_ns,
+        event.activation_runtime_sequence,
+        str(event.event_id),
+    )
+
+
+def _validate_canonical_event(event: EffectivePlayEvent) -> None:
+    if not isinstance(event.event_id, EventId):
+        raise TypeError("event_id must be an EventId")
+    if not isinstance(event.card_id, str) or not event.card_id.strip():
+        raise ValueError("card_id must be a non-empty string")
+    if type(event.effective_match_time_ns) is not int:
+        raise TypeError("effective_match_time_ns must be an integer")
+    if event.effective_match_time_ns < 0:
+        raise ValueError("effective_match_time_ns must be non-negative")
+    if type(event.activation_runtime_sequence) is not int:
+        raise TypeError("activation_runtime_sequence must be an integer")
+    if event.activation_runtime_sequence <= 0:
+        raise ValueError("activation_runtime_sequence must be positive")
+
+
+def _effective_semantic_timeline(
+    events: Sequence[EffectivePlayEvent],
+) -> tuple[tuple[str, str, int], ...]:
+    for event in events:
+        _validate_canonical_event(event)
+    return tuple(
+        (str(event.event_id), event.card_id, event.effective_match_time_ns)
+        for event in sorted(events, key=_event_order_key)
+    )
+
+
+def canonical_timeline_hash(events: Sequence[EffectivePlayEvent]) -> str:
+    """Hash schema-1 effective semantics in canonical Timeline order."""
+    if not isinstance(events, Sequence):
+        raise TypeError("events must be a Sequence of EffectivePlayEvent values")
+    snapshot = tuple(events)
+    if any(not isinstance(event, EffectivePlayEvent) for event in snapshot):
+        raise TypeError("events must contain EffectivePlayEvent values")
+    for event in snapshot:
+        _validate_canonical_event(event)
+    ordered = sorted(snapshot, key=_event_order_key)
+    payload = {
+        "schema_version": 1,
+        "events": [
+            {
+                "event_id": str(event.event_id),
+                "card_id": event.card_id,
+                "effective_match_time_ns": event.effective_match_time_ns,
+            }
+            for event in ordered
+        ],
+    }
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +284,31 @@ class _EventFoldState:
     actions: list[_EventAction]
     contributing_records: list[TimelineRecordRef]
     resolved: _ResolvedEventState | None = None
+
+
+_SemanticTimeline: TypeAlias = tuple[tuple[str, str, int], ...]
+
+
+def _fold_semantic_timeline(
+    states: Sequence[_EventFoldState],
+) -> _SemanticTimeline:
+    effective = []
+    for state in states:
+        resolved = state.resolved
+        assert resolved is not None
+        if resolved.eligibility == "EFFECTIVE":
+            assert resolved.card_id is not None
+            effective.append((
+                resolved.effective_match_time_ns,
+                resolved.activation_runtime_sequence,
+                str(state.event_id),
+                resolved.card_id,
+            ))
+    effective.sort(key=lambda item: (item[0], item[1], item[2]))
+    return tuple(
+        (event_id, card_id, match_time)
+        for match_time, _, event_id, card_id in effective
+    )
 
 
 def _resolve_event(
@@ -378,10 +478,10 @@ def project_timeline(
     Automatic times use the supplied Clock model without modifying facts.
     Explicit active time corrections override that projection. User actions
     resolve only earlier identities, and a revert recomputes only its target's
-    event from already-seen immutable history. previous_projection reserves the
-    comparison basis for semantic revisioning across Clock re-projection; until
-    that stage revision/hash remain None. It must belong to the same
-    session/generation when the prefix is nonempty.
+    event from already-seen immutable history. previous_projection supplies the
+    sole explicit semantic revision basis across Clock re-projection. It must
+    describe the same audit context at a cutoff no later than this projection's
+    cutoff.
     """
     if type(cutoff_runtime_sequence) is not int:
         raise TypeError("cutoff_runtime_sequence must be an integer")
@@ -391,6 +491,21 @@ def project_timeline(
         raise TypeError("clock_model must be a ClockModelState")
     if previous_projection is not None and not isinstance(previous_projection, TimelineProjection):
         raise TypeError("previous_projection must be a TimelineProjection")
+    if (
+        previous_projection is not None
+        and type(previous_projection.cutoff_runtime_sequence) is not int
+    ):
+        raise TypeError("previous_projection cutoff must be an integer")
+    if (
+        previous_projection is not None
+        and previous_projection.cutoff_runtime_sequence < 0
+    ):
+        raise ValueError("previous_projection cutoff must be non-negative")
+    if (
+        previous_projection is not None
+        and previous_projection.cutoff_runtime_sequence > cutoff_runtime_sequence
+    ):
+        raise ValueError("previous_projection cutoff cannot be in the future")
 
     prefix = []
     for record in records:
@@ -399,6 +514,21 @@ def project_timeline(
         if record.runtime_sequence <= cutoff_runtime_sequence:
             prefix.append(record)
     prefix.sort(key=lambda record: record.runtime_sequence)
+
+    if previous_projection is not None:
+        prior_prefix = [
+            record for record in prefix
+            if record.runtime_sequence <= previous_projection.cutoff_runtime_sequence
+        ]
+        prior_context = (
+            (prior_prefix[0].session_id, prior_prefix[0].generation)
+            if prior_prefix else (None, None)
+        )
+        if (
+            previous_projection.session_id,
+            previous_projection.generation,
+        ) != prior_context:
+            raise ValueError("previous_projection session/generation mismatch")
 
     detections: dict[DetectionId, RawDetectionFact] = {}
     detection_ids: set[DetectionId] = set()
@@ -411,9 +541,18 @@ def project_timeline(
     action_event_ids: dict[ActionId, EventId] = {}
     reverted_action_ids: set[ActionId] = set()
     diagnostics: list[TimelineDiagnostic] = []
+    semantic_transitions: list[tuple[int, _SemanticTimeline]] = []
+    current_semantics: _SemanticTimeline = ()
     session_id = None
     generation = None
     last_sequence = 0
+
+    def note_semantic_transition(runtime_sequence: int) -> None:
+        nonlocal current_semantics
+        semantics = _fold_semantic_timeline(tuple(events.values()))
+        if semantics != current_semantics:
+            current_semantics = semantics
+            semantic_transitions.append((runtime_sequence, semantics))
 
     for record in prefix:
         if record.runtime_sequence == last_sequence:
@@ -480,6 +619,7 @@ def project_timeline(
             _resolve_event(state, reverted_action_ids)
             events[record.event_id] = state
             decisions[record.decision_id] = state
+            note_semantic_transition(record.runtime_sequence)
             continue
 
         # The first occurrence owns an action ID even when its causal
@@ -516,6 +656,7 @@ def project_timeline(
             events[record.event_id] = state
             action_event_ids[record.action_id] = record.event_id
             _resolve_event(state, reverted_action_ids)
+            note_semantic_transition(record.runtime_sequence)
             continue
 
         if isinstance(record, UserActionRevertedFact):
@@ -531,6 +672,7 @@ def project_timeline(
                 state = events[target_event_id]
                 state.contributing_records.append(ref)
                 _resolve_event(state, reverted_action_ids)
+                note_semantic_transition(record.runtime_sequence)
             continue
 
         if isinstance(record, UserReviewActionFact):
@@ -556,6 +698,7 @@ def project_timeline(
         state.contributing_records.append(ref)
         action_event_ids[record.action_id] = state.event_id
         _resolve_event(state, reverted_action_ids)
+        note_semantic_transition(record.runtime_sequence)
 
     effective: list[EffectivePlayEvent] = []
     pending: list[PendingReviewItem] = []
@@ -612,13 +755,33 @@ def project_timeline(
                 contributing_records=lineage,
             ))
 
-    effective.sort(key=lambda event: (
-        event.effective_match_time_ns, event.activation_runtime_sequence, str(event.event_id),
-    ))
+    effective.sort(key=_event_order_key)
     pending.sort(key=lambda item: (item.runtime_sequence, str(item.event_id)))
     statuses.sort(key=lambda item: item.runtime_sequence, reverse=True)
+    timeline_hash = canonical_timeline_hash(effective)
+    revision = len(semantic_transitions)
+    if previous_projection is not None:
+        prior_cutoff = previous_projection.cutoff_runtime_sequence
+        rebuilt_prior_semantics: _SemanticTimeline = ()
+        for runtime_sequence, semantics in semantic_transitions:
+            if runtime_sequence > prior_cutoff:
+                break
+            rebuilt_prior_semantics = semantics
+        supplied_prior_semantics = _effective_semantic_timeline(
+            previous_projection.view.effective_events,
+        )
+        revision = previous_projection.view.revision
+        if rebuilt_prior_semantics != supplied_prior_semantics:
+            revision += 1
+        revision += sum(
+            runtime_sequence > prior_cutoff
+            for runtime_sequence, _ in semantic_transitions
+        )
     return TimelineProjection(
-        view=TimelineView(tuple(effective), tuple(pending), tuple(statuses)),
+        view=TimelineView(
+            tuple(effective), tuple(pending), tuple(statuses),
+            revision, timeline_hash,
+        ),
         diagnostics=tuple(diagnostics),
         session_id=session_id,
         generation=generation,
