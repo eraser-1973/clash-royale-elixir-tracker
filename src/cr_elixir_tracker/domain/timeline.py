@@ -172,6 +172,138 @@ class TimelineProjection:
         ))
 
 
+_EventAction: TypeAlias = (
+    UserReviewActionFact | UserCorrectionFact | ManualEventAddedFact
+    | EventWithdrawalFact | EventRestoredFact
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedEventState:
+    card_id: str | None
+    effective_match_time_ns: MatchTimeNs
+    eligibility: str
+    status: str
+    status_runtime_sequence: int
+    activation_runtime_sequence: int
+    acceptance_source: str
+    card_source_action_id: ActionId | None
+    time_source_action_id: ActionId | None
+    acceptance_source_action_id: ActionId | None
+
+
+@dataclass(slots=True)
+class _EventFoldState:
+    event_id: EventId
+    source: str
+    detection_id: DetectionId | None
+    decision_id: DecisionId | None
+    event_confidence: Fraction | None
+    card_confidence: Fraction | None
+    combined_confidence: Fraction | None
+    base_card_id: str | None
+    base_match_time_ns: MatchTimeNs
+    base_status: str
+    base_activation_runtime_sequence: int
+    manual_action_id: ActionId | None
+    actions: list[_EventAction]
+    contributing_records: list[TimelineRecordRef]
+    resolved: _ResolvedEventState | None = None
+
+
+def _resolve_event(
+    state: _EventFoldState,
+    reverted_action_ids: set[ActionId],
+) -> None:
+    """Recompute one event using only its already-seen immutable action history."""
+    card_id = state.base_card_id
+    match_time = state.base_match_time_ns
+    card_source = state.manual_action_id
+    time_source = state.manual_action_id
+    acceptance_source = state.base_status
+    acceptance_source_action_id = state.manual_action_id
+    activation_sequence = state.base_activation_runtime_sequence
+
+    if state.source == "MANUAL":
+        assert state.manual_action_id is not None
+        manual_active = state.manual_action_id not in reverted_action_ids
+        eligibility = "EFFECTIVE" if manual_active else "NONE"
+        status = "MANUAL" if manual_active else "REVERTED"
+    else:
+        eligibility = {
+            "AUTO_ACCEPTED": "EFFECTIVE",
+            "PENDING_REVIEW": "PENDING",
+            "RECORD_ONLY": "NONE",
+        }[state.base_status]
+        status = state.base_status
+        acceptance_source_action_id = None
+
+        active_reviews = [
+            action for action in state.actions
+            if isinstance(action, UserReviewActionFact)
+            and action.action_id not in reverted_action_ids
+        ]
+        if active_reviews:
+            latest_review = active_reviews[-1]
+            acceptance_source_action_id = latest_review.action_id
+            if latest_review.confirmed:
+                eligibility = "EFFECTIVE"
+                status = "USER_CONFIRMED"
+                acceptance_source = "USER_CONFIRMED"
+                activation_sequence = latest_review.runtime_sequence
+            else:
+                eligibility = "NONE"
+                status = "USER_REJECTED"
+                acceptance_source = "USER_REJECTED"
+
+    for action in state.actions:
+        if (
+            isinstance(action, UserCorrectionFact)
+            and action.action_id not in reverted_action_ids
+        ):
+            if action.replacement_card_id is not None:
+                card_id = action.replacement_card_id
+                card_source = action.action_id
+            if action.corrected_match_time_ns is not None:
+                match_time = action.corrected_match_time_ns
+                time_source = action.action_id
+
+    # A confirmed detection without a card cannot form an effective play yet.
+    # It remains reviewable so a later correction can supply the missing card.
+    if eligibility == "EFFECTIVE" and card_id is None:
+        eligibility = "PENDING"
+
+    withdrawn = False
+    restored_at_sequence: int | None = None
+    for action in state.actions:
+        if action.action_id in reverted_action_ids:
+            continue
+        if isinstance(action, EventWithdrawalFact):
+            withdrawn = True
+        elif isinstance(action, EventRestoredFact) and withdrawn:
+            withdrawn = False
+            restored_at_sequence = action.runtime_sequence
+
+    if withdrawn:
+        eligibility = "NONE"
+        status = "WITHDRAWN"
+    elif restored_at_sequence is not None and eligibility == "EFFECTIVE":
+        activation_sequence = max(activation_sequence, restored_at_sequence)
+
+    state.resolved = _ResolvedEventState(
+        card_id=card_id,
+        effective_match_time_ns=match_time,
+        eligibility=eligibility,
+        status=status,
+        status_runtime_sequence=state.contributing_records[-1].runtime_sequence,
+        activation_runtime_sequence=activation_sequence,
+        acceptance_source=acceptance_source,
+        card_source_action_id=card_source,
+        time_source_action_id=time_source,
+        acceptance_source_action_id=acceptance_source_action_id,
+    )
+
+
 def _record_ref(record: TimelineFact) -> TimelineRecordRef:
     if isinstance(record, RawDetectionFact):
         record_id = record.detection_id
@@ -233,10 +365,12 @@ def project_timeline(
     Records after cutoff are excluded before context/identity validation.
 
     Automatic times use the supplied Clock model without modifying facts.
-    previous_projection reserves the comparison basis for semantic revisioning
-    across Clock re-projection; until that stage revision/hash remain None.
-    It must belong to the same session/generation when the prefix is nonempty.
-    User actions are currently diagnosed as unsupported, never silently folded.
+    Explicit active time corrections override that projection. User actions
+    resolve only earlier identities, and a revert recomputes only its target's
+    event from already-seen immutable history. previous_projection reserves the
+    comparison basis for semantic revisioning across Clock re-projection; until
+    that stage revision/hash remain None. It must belong to the same
+    session/generation when the prefix is nonempty.
     """
     if type(cutoff_runtime_sequence) is not int:
         raise TypeError("cutoff_runtime_sequence must be an integer")
@@ -260,9 +394,11 @@ def project_timeline(
     decision_ids: set[DecisionId] = set()
     decided_detections: set[DetectionId] = set()
     event_ids: set[EventId] = set()
-    effective: list[EffectivePlayEvent] = []
-    pending: list[PendingReviewItem] = []
-    statuses: list[TimelineEventStatus] = []
+    events: dict[EventId, _EventFoldState] = {}
+    decisions: dict[DecisionId, _EventFoldState] = {}
+    action_records: dict[ActionId, _EventAction | UserActionRevertedFact] = {}
+    action_event_ids: dict[ActionId, EventId] = {}
+    reverted_action_ids: set[ActionId] = set()
     diagnostics: list[TimelineDiagnostic] = []
     session_id = None
     generation = None
@@ -294,77 +430,184 @@ def project_timeline(
             detection_ids.add(record.detection_id)
             continue
 
-        if not isinstance(record, DetectionDecisionFact):
-            diagnostics.append(TimelineDiagnostic("UNSUPPORTED_FACT", ref))
-            continue
+        if isinstance(record, DetectionDecisionFact):
+            raw = detections.get(record.detection_id)
+            error = _decision_error(
+                record, raw, decision_ids, decided_detections, event_ids,
+            )
+            # An invalid audit record still owns its identity. A new record
+            # cannot reuse it later to retroactively repair the first record.
+            decision_ids.add(record.decision_id)
+            event_ids.add(record.event_id)
+            if error is not None:
+                diagnostics.append(TimelineDiagnostic(error, ref))
+                continue
+            assert raw is not None
+            try:
+                match_time = clock_model.project(raw.estimated_play_monotonic_ns)
+            except ValueError:
+                diagnostics.append(TimelineDiagnostic("UNPROJECTABLE_DETECTION", ref))
+                continue
 
-        raw = detections.get(record.detection_id)
-        error = _decision_error(
-            record, raw, decision_ids, decided_detections, event_ids,
-        )
-        # An invalid audit record still owns its identity. A new record cannot
-        # reuse it later to retroactively make the original reference valid.
-        decision_ids.add(record.decision_id)
-        event_ids.add(record.event_id)
-        if error is not None:
-            diagnostics.append(TimelineDiagnostic(error, ref))
-            continue
-        assert raw is not None
-        try:
-            match_time = clock_model.project(raw.estimated_play_monotonic_ns)
-        except ValueError:
-            diagnostics.append(TimelineDiagnostic("UNPROJECTABLE_DETECTION", ref))
-            continue
-
-        decided_detections.add(record.detection_id)
-        lineage = (_record_ref(raw), ref)
-        statuses.append(TimelineEventStatus(
-            event_id=record.event_id,
-            detection_id=record.detection_id,
-            decision_id=record.decision_id,
-            card_id=raw.predicted_card_id,
-            effective_match_time_ns=match_time,
-            status=str(record.route),
-            runtime_sequence=record.runtime_sequence,
-            contributing_records=lineage,
-        ))
-        if record.route == "AUTO_ACCEPTED":
-            assert raw.predicted_card_id is not None
-            effective.append(EffectivePlayEvent(
+            decided_detections.add(record.detection_id)
+            state = _EventFoldState(
                 event_id=record.event_id,
-                card_id=raw.predicted_card_id,
-                effective_match_time_ns=match_time,
                 source="AUTO_DETECTION",
                 detection_id=record.detection_id,
                 decision_id=record.decision_id,
                 event_confidence=raw.event_confidence,
                 card_confidence=raw.card_confidence,
                 combined_confidence=raw.combined_confidence,
-                acceptance_source="AUTO_ACCEPTED",
-                activation_runtime_sequence=record.runtime_sequence,
-                contributing_records=lineage,
-            ))
-        elif record.route == "PENDING_REVIEW":
-            pending.append(PendingReviewItem(
+                base_card_id=raw.predicted_card_id,
+                base_match_time_ns=match_time,
+                base_status=str(record.route),
+                base_activation_runtime_sequence=record.runtime_sequence,
+                manual_action_id=None,
+                actions=[],
+                contributing_records=[_record_ref(raw), ref],
+            )
+            _resolve_event(state, reverted_action_ids)
+            events[record.event_id] = state
+            decisions[record.decision_id] = state
+            continue
+
+        # The first occurrence owns an action ID even when its causal
+        # reference is invalid. A later record may never reuse that identity.
+        if record.action_id in action_records:
+            diagnostics.append(TimelineDiagnostic("DUPLICATE_ACTION_ID", ref))
+            continue
+        target_action = None
+        if isinstance(record, UserActionRevertedFact):
+            target_action = action_records.get(record.target_action_id)
+        action_records[record.action_id] = record
+
+        if isinstance(record, ManualEventAddedFact):
+            if record.event_id in event_ids:
+                diagnostics.append(TimelineDiagnostic("DUPLICATE_EVENT_ID", ref))
+                continue
+            event_ids.add(record.event_id)
+            state = _EventFoldState(
                 event_id=record.event_id,
-                detection_id=record.detection_id,
-                decision_id=record.decision_id,
-                card_id=raw.predicted_card_id,
-                effective_match_time_ns=match_time,
-                event_confidence=raw.event_confidence,
-                card_confidence=raw.card_confidence,
-                combined_confidence=raw.combined_confidence,
-                runtime_sequence=record.runtime_sequence,
+                source="MANUAL",
+                detection_id=None,
+                decision_id=None,
+                event_confidence=None,
+                card_confidence=None,
+                combined_confidence=None,
+                base_card_id=record.card_id,
+                base_match_time_ns=record.effective_match_time_ns,
+                base_status="MANUAL",
+                base_activation_runtime_sequence=record.runtime_sequence,
+                manual_action_id=record.action_id,
+                actions=[record],
+                contributing_records=[ref],
+            )
+            events[record.event_id] = state
+            action_event_ids[record.action_id] = record.event_id
+            _resolve_event(state, reverted_action_ids)
+            continue
+
+        if isinstance(record, UserActionRevertedFact):
+            if target_action is None:
+                diagnostics.append(TimelineDiagnostic("MISSING_PRIOR_ACTION", ref))
+                continue
+            if isinstance(target_action, UserActionRevertedFact):
+                diagnostics.append(TimelineDiagnostic("REVERT_TARGET_IS_REVERT", ref))
+                continue
+            reverted_action_ids.add(record.target_action_id)
+            target_event_id = action_event_ids.get(record.target_action_id)
+            if target_event_id is not None:
+                state = events[target_event_id]
+                state.contributing_records.append(ref)
+                _resolve_event(state, reverted_action_ids)
+            continue
+
+        if isinstance(record, UserReviewActionFact):
+            state = decisions.get(record.decision_id)
+            if state is None:
+                diagnostics.append(TimelineDiagnostic("MISSING_PRIOR_DECISION", ref))
+                continue
+            if record.event_id != state.event_id:
+                diagnostics.append(TimelineDiagnostic(
+                    "ACTION_EVENT_DECISION_MISMATCH", ref,
+                ))
+                continue
+            if state.base_status != "PENDING_REVIEW":
+                diagnostics.append(TimelineDiagnostic("DECISION_NOT_PENDING_REVIEW", ref))
+                continue
+        else:
+            state = events.get(record.event_id)
+            if state is None:
+                diagnostics.append(TimelineDiagnostic("MISSING_PRIOR_EVENT", ref))
+                continue
+
+        state.actions.append(record)
+        state.contributing_records.append(ref)
+        action_event_ids[record.action_id] = state.event_id
+        _resolve_event(state, reverted_action_ids)
+
+    effective: list[EffectivePlayEvent] = []
+    pending: list[PendingReviewItem] = []
+    statuses: list[TimelineEventStatus] = []
+    for state in events.values():
+        resolved = state.resolved
+        assert resolved is not None
+        lineage = tuple(state.contributing_records)
+        statuses.append(TimelineEventStatus(
+            event_id=state.event_id,
+            detection_id=state.detection_id,
+            decision_id=state.decision_id,
+            card_id=resolved.card_id,
+            effective_match_time_ns=resolved.effective_match_time_ns,
+            status=resolved.status,
+            runtime_sequence=resolved.status_runtime_sequence,
+            contributing_records=lineage,
+        ))
+        if resolved.eligibility == "EFFECTIVE":
+            assert resolved.card_id is not None
+            effective.append(EffectivePlayEvent(
+                event_id=state.event_id,
+                card_id=resolved.card_id,
+                effective_match_time_ns=resolved.effective_match_time_ns,
+                source=state.source,
+                detection_id=state.detection_id,
+                decision_id=state.decision_id,
+                event_confidence=state.event_confidence,
+                card_confidence=state.card_confidence,
+                combined_confidence=state.combined_confidence,
+                acceptance_source=resolved.acceptance_source,
+                activation_runtime_sequence=resolved.activation_runtime_sequence,
+                contributing_records=lineage,
+                card_source_action_id=resolved.card_source_action_id,
+                time_source_action_id=resolved.time_source_action_id,
+                acceptance_source_action_id=resolved.acceptance_source_action_id,
+            ))
+        elif resolved.eligibility == "PENDING":
+            assert state.detection_id is not None
+            assert state.decision_id is not None
+            assert state.event_confidence is not None
+            assert state.card_confidence is not None
+            assert state.combined_confidence is not None
+            pending.append(PendingReviewItem(
+                event_id=state.event_id,
+                detection_id=state.detection_id,
+                decision_id=state.decision_id,
+                card_id=resolved.card_id,
+                effective_match_time_ns=resolved.effective_match_time_ns,
+                event_confidence=state.event_confidence,
+                card_confidence=state.card_confidence,
+                combined_confidence=state.combined_confidence,
+                runtime_sequence=state.base_activation_runtime_sequence,
                 contributing_records=lineage,
             ))
 
     effective.sort(key=lambda event: (
         event.effective_match_time_ns, event.activation_runtime_sequence, str(event.event_id),
     ))
-    # Pending items are already oldest-first by decision sequence. Statuses
-    # present the latest decisions first without imposing a UI history limit.
+    pending.sort(key=lambda item: (item.runtime_sequence, str(item.event_id)))
+    statuses.sort(key=lambda item: item.runtime_sequence, reverse=True)
     return TimelineProjection(
-        view=TimelineView(tuple(effective), tuple(pending), tuple(reversed(statuses))),
+        view=TimelineView(tuple(effective), tuple(pending), tuple(statuses)),
         diagnostics=tuple(diagnostics),
         session_id=session_id,
         generation=generation,

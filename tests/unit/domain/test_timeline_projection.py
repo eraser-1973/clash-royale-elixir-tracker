@@ -128,7 +128,11 @@ def test_recorded_route_controls_membership_and_remains_visible(
         assert (pending.event_id, pending.card_id, pending.effective_match_time_ns) == (
             EventId(UUID(int=1)), "knight", 100,
         )
-        assert pending.combined_confidence == Fraction(3, 5)
+        assert (
+            pending.event_confidence,
+            pending.card_confidence,
+            pending.combined_confidence,
+        ) == (Fraction(19, 20), Fraction(9, 10), Fraction(3, 5))
         assert [ref.runtime_sequence for ref in pending.contributing_records] == [1, 2]
 
 
@@ -407,15 +411,17 @@ def test_pre_clock_detection_has_diagnostic_and_cannot_activate():
     assert [item.code for item in result.diagnostics] == ["UNPROJECTABLE_DETECTION"]
 
 
-def test_unsupported_manual_action_is_visible_as_diagnostic_without_creating_event():
+def test_manual_action_uses_the_canonical_timeline_view():
     action = ManualEventAddedFact(
         SESSION, 1, 1, ActionId(UUID(int=1)), EventId(UUID(int=1)),
         1_100, "fireball", 100, "user-v1", "command-1",
     )
     result = project([action])
-    assert result.view.effective_events == ()
-    assert result.diagnostics[0].code == "UNSUPPORTED_FACT"
-    assert result.diagnostics[0].record.record_id == ActionId(UUID(int=1))
+    event, = result.view.effective_events
+    assert (event.event_id, event.card_id, event.source) == (
+        EventId(UUID(int=1)), "fireball", "MANUAL",
+    )
+    assert result.diagnostics == ()
 
 
 def test_returned_projection_has_only_immutable_collections_and_no_caller_aliases():
