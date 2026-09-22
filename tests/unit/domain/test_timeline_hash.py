@@ -338,6 +338,41 @@ def test_canonical_hash_rejects_malformed_semantic_domain_fields(
         canonical_timeline_hash((malformed,))
 
 
+@pytest.mark.parametrize(
+    "wrapped_value",
+    [
+        pytest.param("00000000-0000-0000-0000-000000000009", id="string"),
+        pytest.param(True, id="bool"),
+        pytest.param(object(), id="opaque-object"),
+    ],
+)
+def test_canonical_hash_rejects_event_id_whose_wrapped_value_is_not_uuid(
+    wrapped_value,
+):
+    event = project([manual(1, 1, 1)], 1).view.effective_events[0]
+    malformed = replace(event, event_id=EventId(wrapped_value))
+
+    with pytest.raises(TypeError, match="event_id.*UUID"):
+        canonical_timeline_hash((malformed,))
+
+
+@pytest.mark.parametrize(
+    "wrapped_value",
+    [
+        pytest.param("00000000-0000-0000-0000-000000000009", id="string"),
+        pytest.param(True, id="bool"),
+        pytest.param(object(), id="opaque-object"),
+    ],
+)
+def test_manual_projection_rejects_event_id_whose_wrapped_value_is_not_uuid(
+    wrapped_value,
+):
+    malformed = replace(manual(1, 1, 1), event_id=EventId(wrapped_value))
+
+    with pytest.raises(TypeError, match="event_id.*UUID"):
+        project([malformed], 1)
+
+
 def test_only_membership_card_time_and_resulting_order_affect_hash():
     first = manual(1, 1, 1, card_id="knight", match_time=100)
     second = manual(2, 2, 2, card_id="fireball", match_time=100)
@@ -478,6 +513,118 @@ def test_explicit_corrected_time_locks_clock_and_preserves_previous_revision():
     assert before.view.timeline_hash == after.view.timeline_hash
 
 
+def test_active_corrected_time_survives_clock_that_cannot_project_detection():
+    detection = raw()
+    accepted = decision(detection)
+    locked = correction(
+        1,
+        1,
+        3,
+        replacement_card_id=None,
+        corrected_match_time_ns=450,
+    )
+    records = [detection, accepted, locked]
+    before = project(records, 3)
+    after = project(
+        records,
+        3,
+        clock=ClockModelState.initial(1_200),
+        previous=before,
+    )
+
+    event, = after.view.effective_events
+    assert (event.card_id, event.effective_match_time_ns) == ("knight", 450)
+    assert event.acceptance_source == "AUTO_ACCEPTED"
+    assert event.time_source_action_id == locked.action_id
+    assert event.activation_runtime_sequence == locked.runtime_sequence
+    assert [ref.runtime_sequence for ref in event.contributing_records] == [1, 2, 3]
+    assert [item.code for item in after.diagnostics] == ["UNPROJECTABLE_DETECTION"]
+    assert after.view.revision == before.view.revision == 2
+    assert after.view.timeline_hash == before.view.timeline_hash
+
+
+def test_corrected_time_revert_and_later_correction_toggle_unprojectable_event():
+    detection = raw()
+    accepted = decision(detection)
+    first_time = correction(
+        1,
+        1,
+        3,
+        replacement_card_id=None,
+        corrected_match_time_ns=450,
+    )
+    undo = revert(1, 2, 4)
+    later_time = correction(
+        1,
+        3,
+        5,
+        replacement_card_id=None,
+        corrected_match_time_ns=500,
+    )
+    records = [detection, accepted, first_time, undo, later_time]
+    unprojectable_clock = ClockModelState.initial(1_200)
+
+    base = project(records, 2, clock=unprojectable_clock)
+    active = project(records, 3, clock=unprojectable_clock)
+    reverted = project(records, 4, clock=unprojectable_clock)
+    reactivated = project(records, 5, clock=unprojectable_clock)
+
+    assert base.view.effective_events == ()
+    first_event, = active.view.effective_events
+    assert first_event.effective_match_time_ns == 450
+    assert first_event.activation_runtime_sequence == first_time.runtime_sequence
+    assert reverted.view.effective_events == ()
+    later_event, = reactivated.view.effective_events
+    assert later_event.effective_match_time_ns == 500
+    assert later_event.activation_runtime_sequence == later_time.runtime_sequence
+    assert later_event.acceptance_source == "AUTO_ACCEPTED"
+    assert [ref.runtime_sequence for ref in later_event.contributing_records] == [
+        1,
+        2,
+        3,
+        4,
+        5,
+    ]
+    assert [
+        base.view.revision,
+        active.view.revision,
+        reverted.view.revision,
+        reactivated.view.revision,
+    ] == [0, 1, 2, 3]
+    for result in (base, active, reverted, reactivated):
+        assert [item.code for item in result.diagnostics] == [
+            "UNPROJECTABLE_DETECTION",
+        ]
+
+
+def test_corrected_time_preserves_pending_confirmation_acceptance_semantics():
+    detection = raw(
+        card_confidence=Fraction(4, 5),
+        combined_confidence=Fraction(4, 5),
+    )
+    pending = decision(detection)
+    confirm = review(1, 1, 1, 3, True)
+    supply_time = correction(
+        1,
+        2,
+        4,
+        replacement_card_id=None,
+        corrected_match_time_ns=450,
+    )
+    records = [detection, pending, confirm, supply_time]
+    result = project(records, 4, clock=ClockModelState.initial(1_200))
+
+    event, = result.view.effective_events
+    assert (event.card_id, event.effective_match_time_ns) == ("knight", 450)
+    assert event.acceptance_source == "USER_CONFIRMED"
+    assert event.acceptance_source_action_id == confirm.action_id
+    assert event.time_source_action_id == supply_time.action_id
+    assert event.activation_runtime_sequence == supply_time.runtime_sequence
+    assert [item.code for item in result.diagnostics] == [
+        "UNPROJECTABLE_DETECTION",
+    ]
+
+
 def test_cutoff_extension_counts_reprojection_then_each_subsequent_transition():
     detection = raw()
     accepted = decision(detection)
@@ -531,6 +678,65 @@ def test_previous_projection_rejects_future_cutoff_and_missing_prior_context():
         project(records, 2, previous=future)
     with pytest.raises(ValueError, match="previous_projection"):
         project(records, 2, previous=empty_prior)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "missing-decision",
+        "changed-raw-metadata",
+        "changed-card",
+        "changed-event",
+        "changed-runtime-order",
+    ],
+)
+def test_previous_projection_rejects_any_nonidentical_prior_audit_prefix(mutation):
+    detection = raw()
+    accepted = decision(detection)
+    previous = project([detection, accepted], 2)
+
+    if mutation == "missing-decision":
+        current_records = [detection]
+    elif mutation == "changed-raw-metadata":
+        current_records = [replace(detection, clock_revision=99), accepted]
+    elif mutation == "changed-card":
+        current_records = [replace(detection, predicted_card_id="fireball"), accepted]
+    elif mutation == "changed-event":
+        current_records = [
+            detection,
+            replace(accepted, event_id=EventId(UUID(int=9))),
+        ]
+    else:
+        current_records = [
+            replace(detection, runtime_sequence=2),
+            replace(accepted, runtime_sequence=1),
+        ]
+
+    with pytest.raises(ValueError, match="audit prefix"):
+        project(current_records, 2, previous=previous)
+
+
+def test_previous_projection_accepts_same_prior_prefix_in_any_input_order():
+    detection = raw()
+    accepted = decision(detection)
+    records = [detection, accepted]
+    previous = project(records, 2)
+
+    rebuilt = project(list(reversed(records)), 2, previous=previous)
+
+    assert rebuilt.view == previous.view
+
+
+def test_previous_projection_accepts_identical_prior_prefix_plus_new_suffix():
+    detection = raw()
+    accepted = decision(detection)
+    changed = correction(1, 1, 3, replacement_card_id="fireball")
+    previous = project([detection, accepted], 2)
+
+    extended = project([changed, accepted, detection], 3, previous=previous)
+
+    assert extended.view.effective_events[0].card_id == "fireball"
+    assert extended.view.revision == previous.view.revision + 1
 
 
 @pytest.mark.parametrize("bad_cutoff", [True, -1])

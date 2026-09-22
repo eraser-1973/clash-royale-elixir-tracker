@@ -1,11 +1,12 @@
 """Deterministic, immutable views over a causally ordered timeline audit prefix."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 import hashlib
 import json
 from typing import TypeAlias
+from uuid import UUID
 
 from cr_elixir_tracker.domain.clock import ClockModelState
 from cr_elixir_tracker.domain.ids import (
@@ -173,9 +174,15 @@ def _event_order_key(event: EffectivePlayEvent) -> tuple[int, int, str]:
     )
 
 
-def _validate_canonical_event(event: EffectivePlayEvent) -> None:
-    if not isinstance(event.event_id, EventId):
+def _validate_event_id(event_id: object) -> None:
+    if not isinstance(event_id, EventId):
         raise TypeError("event_id must be an EventId")
+    if type(event_id.value) is not UUID:
+        raise TypeError("event_id must wrap an exact UUID")
+
+
+def _validate_canonical_event(event: EffectivePlayEvent) -> None:
+    _validate_event_id(event.event_id)
     if not isinstance(event.card_id, str) or not event.card_id.strip():
         raise ValueError("card_id must be a non-empty string")
     if type(event.effective_match_time_ns) is not int:
@@ -238,6 +245,7 @@ class TimelineProjection:
     session_id: SessionId | None
     generation: int | None
     cutoff_runtime_sequence: int
+    _audit_prefix: tuple[TimelineFact, ...] = field(repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.view, TimelineView):
@@ -245,6 +253,10 @@ class TimelineProjection:
         object.__setattr__(self, "diagnostics", _snapshot_tuple(
             self.diagnostics, TimelineDiagnostic,
         ))
+        audit_prefix = tuple(self._audit_prefix)
+        if any(not isinstance(record, _FACT_TYPES) for record in audit_prefix):
+            raise TypeError("_audit_prefix must contain TimelineFact values")
+        object.__setattr__(self, "_audit_prefix", audit_prefix)
 
 
 _EventAction: TypeAlias = (
@@ -256,7 +268,7 @@ _EventAction: TypeAlias = (
 @dataclass(frozen=True, slots=True)
 class _ResolvedEventState:
     card_id: str | None
-    effective_match_time_ns: MatchTimeNs
+    effective_match_time_ns: MatchTimeNs | None
     eligibility: str
     status: str
     status_runtime_sequence: int
@@ -277,7 +289,7 @@ class _EventFoldState:
     card_confidence: Fraction | None
     combined_confidence: Fraction | None
     base_card_id: str | None
-    base_match_time_ns: MatchTimeNs
+    base_match_time_ns: MatchTimeNs | None
     base_status: str
     base_activation_runtime_sequence: int
     manual_action_id: ActionId | None
@@ -357,6 +369,7 @@ def _resolve_event(
                 acceptance_source = "USER_REJECTED"
 
     first_card_correction_sequence: int | None = None
+    first_time_correction_sequence: int | None = None
     for action in state.actions:
         if (
             isinstance(action, UserCorrectionFact)
@@ -368,21 +381,34 @@ def _resolve_event(
                 card_id = action.replacement_card_id
                 card_source = action.action_id
             if action.corrected_match_time_ns is not None:
+                if first_time_correction_sequence is None:
+                    first_time_correction_sequence = action.runtime_sequence
                 match_time = action.corrected_match_time_ns
                 time_source = action.action_id
 
-    # A confirmed detection without a card cannot form an effective play yet.
-    # It remains reviewable so a later correction can supply the missing card.
-    if eligibility == "EFFECTIVE" and card_id is None:
-        eligibility = "PENDING"
-    elif (
-        eligibility == "EFFECTIVE"
-        and state.base_card_id is None
-        and first_card_correction_sequence is not None
-    ):
-        activation_sequence = max(
-            activation_sequence, first_card_correction_sequence,
-        )
+    if eligibility == "EFFECTIVE":
+        # A confirmed detection without a card remains reviewable. A detection
+        # whose Clock time is unavailable stays internal until an active time
+        # correction supplies complete effective semantics.
+        if card_id is None:
+            eligibility = "PENDING"
+        elif match_time is None:
+            eligibility = "UNPROJECTABLE"
+        else:
+            if (
+                state.base_card_id is None
+                and first_card_correction_sequence is not None
+            ):
+                activation_sequence = max(
+                    activation_sequence, first_card_correction_sequence,
+                )
+            if (
+                state.base_match_time_ns is None
+                and first_time_correction_sequence is not None
+            ):
+                activation_sequence = max(
+                    activation_sequence, first_time_correction_sequence,
+                )
 
     withdrawn = False
     restored_at_sequence: int | None = None
@@ -516,10 +542,12 @@ def project_timeline(
     prefix.sort(key=lambda record: record.runtime_sequence)
 
     if previous_projection is not None:
-        prior_prefix = [
+        prior_prefix = tuple(
             record for record in prefix
             if record.runtime_sequence <= previous_projection.cutoff_runtime_sequence
-        ]
+        )
+        if previous_projection._audit_prefix != prior_prefix:
+            raise ValueError("previous_projection audit prefix mismatch")
         prior_context = (
             (prior_prefix[0].session_id, prior_prefix[0].generation)
             if prior_prefix else (None, None)
@@ -581,6 +609,7 @@ def project_timeline(
             continue
 
         if isinstance(record, DetectionDecisionFact):
+            _validate_event_id(record.event_id)
             raw = detections.get(record.detection_id)
             error = _decision_error(
                 record, raw, decision_ids, decided_detections, event_ids,
@@ -597,7 +626,7 @@ def project_timeline(
                 match_time = clock_model.project(raw.estimated_play_monotonic_ns)
             except ValueError:
                 diagnostics.append(TimelineDiagnostic("UNPROJECTABLE_DETECTION", ref))
-                continue
+                match_time = None
 
             decided_detections.add(record.detection_id)
             state = _EventFoldState(
@@ -633,6 +662,7 @@ def project_timeline(
         action_records[record.action_id] = record
 
         if isinstance(record, ManualEventAddedFact):
+            _validate_event_id(record.event_id)
             if record.event_id in event_ids:
                 diagnostics.append(TimelineDiagnostic("DUPLICATE_EVENT_ID", ref))
                 continue
@@ -707,6 +737,8 @@ def project_timeline(
         resolved = state.resolved
         assert resolved is not None
         lineage = tuple(state.contributing_records)
+        if resolved.effective_match_time_ns is None:
+            continue
         statuses.append(TimelineEventStatus(
             event_id=state.event_id,
             detection_id=state.detection_id,
@@ -786,4 +818,5 @@ def project_timeline(
         session_id=session_id,
         generation=generation,
         cutoff_runtime_sequence=cutoff_runtime_sequence,
+        _audit_prefix=tuple(prefix),
     )
