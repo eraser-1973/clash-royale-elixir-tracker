@@ -215,7 +215,12 @@ def canonical_timeline_hash(events: Sequence[EffectivePlayEvent]) -> str:
         raise TypeError("events must contain EffectivePlayEvent values")
     for event in snapshot:
         _validate_canonical_event(event)
-    ordered = sorted(snapshot, key=_event_order_key)
+    event_ids = tuple(event.event_id.value for event in snapshot)
+    if len(set(event_ids)) != len(event_ids):
+        raise ValueError("events must not contain duplicate event_id values")
+    order_keys = tuple(_event_order_key(event) for event in snapshot)
+    if order_keys != tuple(sorted(order_keys)):
+        raise ValueError("events must be in canonical Timeline order")
     payload = {
         "schema_version": 1,
         "events": [
@@ -224,7 +229,7 @@ def canonical_timeline_hash(events: Sequence[EffectivePlayEvent]) -> str:
                 "card_id": event.card_id,
                 "effective_match_time_ns": event.effective_match_time_ns,
             }
-            for event in ordered
+            for event in snapshot
         ],
     }
     encoded = json.dumps(

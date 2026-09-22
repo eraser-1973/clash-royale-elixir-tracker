@@ -383,9 +383,10 @@ def test_only_membership_card_time_and_resulting_order_affect_hash():
     for changed in (
         replace(event, event_id=EventId(UUID(int=9))),
         replace(event, card_id="archers"),
-        replace(event, effective_match_time_ns=101),
     ):
         assert canonical_timeline_hash((changed, base_events[1])) != base_hash
+    later = replace(event, effective_match_time_ns=101)
+    assert canonical_timeline_hash((base_events[1], later)) != base_hash
 
     provenance_only = replace(
         event,
@@ -405,10 +406,56 @@ def test_only_membership_card_time_and_resulting_order_affect_hash():
     assert canonical_timeline_hash((provenance_only,)) == canonical_timeline_hash(
         (event,)
     )
-    assert canonical_timeline_hash(tuple(reversed(base_events))) == base_hash
+    with pytest.raises(ValueError, match="canonical Timeline order"):
+        canonical_timeline_hash(tuple(reversed(base_events)))
 
     reordered = replace(event, activation_runtime_sequence=3)
-    assert canonical_timeline_hash((reordered, base_events[1])) != base_hash
+    assert canonical_timeline_hash((base_events[1], reordered)) != base_hash
+    with pytest.raises(ValueError, match="canonical Timeline order"):
+        canonical_timeline_hash((reordered, base_events[1]))
+
+
+def test_canonical_hash_rejects_time_activation_and_event_id_order_reversals():
+    earlier = project([manual(1, 1, 1, match_time=100)], 1).view.effective_events[0]
+    later = project([manual(2, 2, 2, match_time=200)], 2).view.effective_events[0]
+    same_time = project([
+        manual(1, 1, 1, match_time=100),
+        manual(2, 2, 2, match_time=100),
+    ], 2).view.effective_events
+    same_key_first = replace(same_time[0], activation_runtime_sequence=7)
+    same_key_second = replace(same_time[1], activation_runtime_sequence=7)
+
+    for malformed in (
+        (later, earlier),
+        tuple(reversed(same_time)),
+        (same_key_second, same_key_first),
+    ):
+        with pytest.raises(ValueError, match="canonical Timeline order"):
+            canonical_timeline_hash(malformed)
+
+
+def test_timeline_view_rejects_noncanonical_effective_event_order():
+    view = project([
+        manual(1, 1, 1, match_time=100),
+        manual(2, 2, 2, match_time=100),
+    ], 2).view
+
+    with pytest.raises(ValueError, match="canonical Timeline order"):
+        replace(view, effective_events=tuple(reversed(view.effective_events)))
+
+
+def test_canonical_hash_and_timeline_view_reject_duplicate_event_identity():
+    view = project([
+        manual(1, 1, 1, match_time=100),
+        manual(2, 2, 2, match_time=100),
+    ], 2).view
+    first, second = view.effective_events
+    duplicate = replace(second, event_id=first.event_id)
+
+    with pytest.raises(ValueError, match="duplicate event_id"):
+        canonical_timeline_hash((first, duplicate))
+    with pytest.raises(ValueError, match="duplicate event_id"):
+        replace(view, effective_events=(first, duplicate))
 
 
 def test_same_time_order_is_stable_across_input_container_order():

@@ -187,6 +187,68 @@ def one_phase_rules(
     )
 
 
+def rules_with_rate_at(
+    rate: RationalRate,
+    phase_index: int,
+) -> GameRuleSet:
+    rates = [RationalRate(1, 1), RationalRate(2, 1)]
+    rates[phase_index] = rate
+    return GameRuleSet(
+        rule_config_ref="rate-boundary-v1",
+        initial_elixir=0,
+        maximum_elixir=100,
+        phases=(
+            MatchPhase("first", 0, 10, rates[0]),
+            MatchPhase("second", 10, 20, rates[1]),
+        ),
+        maximum_match_time_ns=20,
+        regeneration_model=RegenerationModel.CONTINUOUS_RATE,
+    )
+
+
+def unchecked_rate(numerator: object, denominator: object) -> RationalRate:
+    rate = RationalRate(1, 1)
+    object.__setattr__(rate, "units_numerator", numerator)
+    object.__setattr__(rate, "nanoseconds_denominator", denominator)
+    return rate
+
+
+@pytest.mark.parametrize("phase_index", [0, 1])
+@pytest.mark.parametrize(
+    "rate",
+    [
+        pytest.param(unchecked_rate(True, 1), id="boolean-numerator"),
+        pytest.param(unchecked_rate(1.0, 1), id="float-numerator"),
+        pytest.param(unchecked_rate(1, True), id="boolean-denominator"),
+        pytest.param(unchecked_rate(1, 1.0), id="float-denominator"),
+    ],
+)
+def test_all_phase_rates_require_exact_integer_components_even_at_query_zero(
+    phase_index: int,
+    rate: RationalRate,
+    empty_timeline: TimelineView,
+    cards: CardCatalog,
+) -> None:
+    rules = rules_with_rate_at(rate, phase_index)
+
+    with pytest.raises(TypeError, match="phase rate.*exact integers"):
+        calculate_elixir(empty_timeline, rules, cards, 0)
+
+
+@pytest.mark.parametrize("phase_index", [0, 1])
+@pytest.mark.parametrize("denominator", [0, -1])
+def test_all_phase_rate_denominators_must_be_positive_before_calculation(
+    phase_index: int,
+    denominator: int,
+    empty_timeline: TimelineView,
+    cards: CardCatalog,
+) -> None:
+    rules = rules_with_rate_at(unchecked_rate(1, denominator), phase_index)
+
+    with pytest.raises(ValueError, match="phase rate.*denominator.*positive"):
+        calculate_elixir(empty_timeline, rules, cards, 0)
+
+
 def test_query_zero_returns_the_exact_initial_balance_and_first_phase(
     empty_timeline: TimelineView,
     cards: CardCatalog,

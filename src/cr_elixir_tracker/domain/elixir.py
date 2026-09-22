@@ -56,6 +56,22 @@ class ElixirCalculationResult:
         object.__setattr__(self, "trace", trace)
 
 
+def _validate_phase_rates(rules: GameRuleSet) -> None:
+    for phase in rules.phases:
+        rate = phase.rate
+        if (
+            type(rate.units_numerator) is not int
+            or type(rate.nanoseconds_denominator) is not int
+        ):
+            raise TypeError(
+                f"phase rate components must be exact integers: {phase.name}"
+            )
+        if rate.nanoseconds_denominator <= 0:
+            raise ValueError(
+                f"phase rate denominator must be positive: {phase.name}"
+            )
+
+
 def calculate_elixir(
     timeline: TimelineView,
     rules: GameRuleSet,
@@ -69,6 +85,7 @@ def calculate_elixir(
         raise TypeError("timeline must be a TimelineView")
     if not isinstance(rules, GameRuleSet):
         raise TypeError("rules must be a GameRuleSet")
+    _validate_phase_rates(rules)
     if not isinstance(cards, CardCatalog):
         raise TypeError("cards must be a CardCatalog")
     if type(query_match_time_ns) is not int:
