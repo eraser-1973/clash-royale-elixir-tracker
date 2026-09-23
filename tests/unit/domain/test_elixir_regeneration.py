@@ -11,7 +11,6 @@ from cr_elixir_tracker.domain.elixir import (
     CalculationTraceEntry,
     ConsistencyStatus,
     ElixirCalculationResult,
-    UnknownCardError,
     calculate_elixir,
 )
 from cr_elixir_tracker.domain.ids import EventId
@@ -155,19 +154,23 @@ def test_trace_records_each_phase_piece_with_exact_immutable_values(
         result.trace[0].balance_after = Fraction(99)
 
 
-def test_unknown_card_in_query_window_fails_explicitly(
+def test_unknown_card_in_query_window_returns_incomplete_result(
     two_phase_rules: GameRuleSet,
     cards: CardCatalog,
 ) -> None:
     unknown = event(1, "missing-card", 100)
 
-    with pytest.raises(UnknownCardError, match="missing-card"):
-        calculate_elixir(
-            timeline(unknown),
-            two_phase_rules,
-            cards,
-            query_match_time_ns=100,
-        )
+    result = calculate_elixir(
+        timeline(unknown),
+        two_phase_rules,
+        cards,
+        query_match_time_ns=100,
+    )
+
+    assert result.consistency_status is ConsistencyStatus.INCOMPLETE
+    assert result.is_complete is False
+    assert result.diagnostics[0].code == "UNKNOWN_CARD_ID"
+    assert result.trace == ()
 
 
 def one_phase_rules(

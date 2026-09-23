@@ -11,14 +11,24 @@ from cr_elixir_tracker.domain.time_values import RationalRate
 from cr_elixir_tracker.domain.timeline import TimelineView
 
 
-class UnknownCardError(ValueError):
-    """An effective event references no definition in the supplied catalog."""
-
-
 class ConsistencyStatus(str, Enum):
-    """Reliability state for a completed elixir calculation."""
+    """Reliability state for an Elixir calculation."""
 
     CONSISTENT = "consistent"
+    INCONSISTENT = "inconsistent"
+    INCOMPLETE = "incomplete"
+
+
+@dataclass(frozen=True, slots=True)
+class ElixirDiagnostic:
+    """Immutable event context explaining a reliability downgrade."""
+
+    code: str
+    event_id: EventId
+    card_id: str
+    effective_match_time_ns: int
+    available_elixir: Fraction
+    cost_elixir: Fraction | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,9 +57,23 @@ class ElixirCalculationResult:
     current_rate: RationalRate
     consistency_status: ConsistencyStatus
     is_complete: bool
+    diagnostics: tuple[ElixirDiagnostic, ...]
     trace: tuple[CalculationTraceEntry, ...]
 
     def __post_init__(self) -> None:
+        if not isinstance(self.consistency_status, ConsistencyStatus):
+            raise TypeError("consistency_status must be a ConsistencyStatus")
+        if type(self.is_complete) is not bool:
+            raise TypeError("is_complete must be a boolean")
+        expected_complete = self.consistency_status is not ConsistencyStatus.INCOMPLETE
+        if self.is_complete is not expected_complete:
+            raise ValueError(
+                "is_complete must agree with consistency_status"
+            )
+        diagnostics = tuple(self.diagnostics)
+        if any(not isinstance(item, ElixirDiagnostic) for item in diagnostics):
+            raise TypeError("diagnostics must contain ElixirDiagnostic values")
+        object.__setattr__(self, "diagnostics", diagnostics)
         trace = tuple(self.trace)
         if any(not isinstance(entry, CalculationTraceEntry) for entry in trace):
             raise TypeError("trace must contain CalculationTraceEntry values")
@@ -100,6 +124,7 @@ def calculate_elixir(
     maximum = Fraction(rules.maximum_elixir)
     balance = Fraction(rules.initial_elixir)
     cursor = 0
+    diagnostics: list[ElixirDiagnostic] = []
     trace_entries: list[CalculationTraceEntry] = []
 
     def recover_to(target_match_time_ns: int) -> None:
@@ -136,14 +161,41 @@ def calculate_elixir(
         recover_to(event_time)
         try:
             card = cards.get(effective_event.card_id)
-        except KeyError as error:
-            raise UnknownCardError(
-                f"unknown card_id in effective timeline: {effective_event.card_id}"
-            ) from error
+        except KeyError:
+            diagnostics.append(ElixirDiagnostic(
+                code="UNKNOWN_CARD_ID",
+                event_id=effective_event.event_id,
+                card_id=effective_event.card_id,
+                effective_match_time_ns=event_time,
+                available_elixir=balance,
+                cost_elixir=None,
+            ))
+            current_phase = rules.phase_at(query_match_time_ns)
+            return ElixirCalculationResult(
+                raw_estimated_elixir=balance,
+                physical_display_elixir=min(
+                    maximum, max(Fraction(0), balance),
+                ),
+                current_phase=current_phase,
+                current_rate=current_phase.rate,
+                consistency_status=ConsistencyStatus.INCOMPLETE,
+                is_complete=False,
+                diagnostics=tuple(diagnostics),
+                trace=tuple(trace_entries),
+            )
 
         phase = rules.phase_at(event_time)
         balance_before = balance
         cost = Fraction(card.base_elixir_cost)
+        if balance_before < cost:
+            diagnostics.append(ElixirDiagnostic(
+                code="INSUFFICIENT_ELIXIR_BEFORE_EVENT",
+                event_id=effective_event.event_id,
+                card_id=effective_event.card_id,
+                effective_match_time_ns=event_time,
+                available_elixir=balance_before,
+                cost_elixir=cost,
+            ))
         balance -= cost
         if trace:
             trace_entries.append(CalculationTraceEntry(
@@ -167,7 +219,12 @@ def calculate_elixir(
         physical_display_elixir=min(maximum, max(Fraction(0), balance)),
         current_phase=current_phase,
         current_rate=current_phase.rate,
-        consistency_status=ConsistencyStatus.CONSISTENT,
+        consistency_status=(
+            ConsistencyStatus.INCONSISTENT
+            if diagnostics
+            else ConsistencyStatus.CONSISTENT
+        ),
         is_complete=True,
+        diagnostics=tuple(diagnostics),
         trace=tuple(trace_entries),
     )
