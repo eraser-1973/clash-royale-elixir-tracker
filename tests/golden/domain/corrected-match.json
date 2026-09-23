@@ -1,0 +1,525 @@
+{
+  "schema_version": 1,
+  "clock_model": {
+    "schema_version": 1,
+    "segments": [
+      {
+        "monotonic_anchor_ns": 100000000000,
+        "match_anchor_ns": 0,
+        "rate_numerator": 1,
+        "rate_denominator": 1
+      },
+      {
+        "monotonic_anchor_ns": 110000000000,
+        "match_anchor_ns": 10000000000,
+        "rate_numerator": 3,
+        "rate_denominator": 2
+      }
+    ]
+  },
+  "cards": [
+    {
+      "card_id": "knight",
+      "name": "Knight",
+      "base_elixir_cost": 3,
+      "card_type": "troop",
+      "enabled_for_mvp": true,
+      "recognition_strategy": "template"
+    },
+    {
+      "card_id": "fireball",
+      "name": "Fireball",
+      "base_elixir_cost": 4,
+      "card_type": "spell",
+      "enabled_for_mvp": true,
+      "recognition_strategy": "template"
+    },
+    {
+      "card_id": "giant",
+      "name": "Giant",
+      "base_elixir_cost": 5,
+      "card_type": "troop",
+      "enabled_for_mvp": true,
+      "recognition_strategy": "template"
+    }
+  ],
+  "rules": {
+    "rule_config_ref": "rules-golden-v1",
+    "initial_elixir": 2,
+    "maximum_elixir": 10,
+    "phases": [
+      {
+        "name": "single",
+        "start_match_time_ns": 0,
+        "end_match_time_ns": 10000000000,
+        "rate": {
+          "units_numerator": 1,
+          "nanoseconds_denominator": 3000000000
+        }
+      },
+      {
+        "name": "double",
+        "start_match_time_ns": 10000000000,
+        "end_match_time_ns": 30000000000,
+        "rate": {
+          "units_numerator": 1,
+          "nanoseconds_denominator": 2000000000
+        }
+      }
+    ],
+    "maximum_match_time_ns": 30000000000,
+    "regeneration_model": "continuous_rate"
+  },
+  "records": [
+    {
+      "fact_type": "RawDetectionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 1,
+      "detection_id": "00000000-0000-0000-0000-000000000101",
+      "estimated_play_monotonic_ns": 102000000000,
+      "emitted_monotonic_ns": 102100000000,
+      "predicted_card_id": "fireball",
+      "event_confidence": {
+        "numerator": 99,
+        "denominator": 100
+      },
+      "card_confidence": {
+        "numerator": 97,
+        "denominator": 100
+      },
+      "combined_confidence": {
+        "numerator": 96,
+        "denominator": 100
+      },
+      "vision_config_ref": "vision-golden-v1",
+      "clock_revision": 1,
+      "structural_valid": true,
+      "auto_blocking_warnings": [],
+      "duplicate_of_detection_id": null,
+      "diagnostic_ref": "patch-101",
+      "source_command_id": null
+    },
+    {
+      "fact_type": "DetectionDecisionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 2,
+      "decision_id": "00000000-0000-0000-0000-000000000201",
+      "detection_id": "00000000-0000-0000-0000-000000000101",
+      "event_id": "00000000-0000-0000-0000-000000000301",
+      "decided_at_monotonic_ns": 102200000000,
+      "route": "AUTO_ACCEPTED",
+      "event_confidence": {
+        "numerator": 99,
+        "denominator": 100
+      },
+      "card_confidence": {
+        "numerator": 97,
+        "denominator": 100
+      },
+      "combined_confidence": {
+        "numerator": 96,
+        "denominator": 100
+      },
+      "policy_ref": "decision-golden-v1",
+      "auto_accept_threshold": {
+        "numerator": 9,
+        "denominator": 10
+      },
+      "review_threshold": {
+        "numerator": 3,
+        "denominator": 5
+      },
+      "structural_valid": true,
+      "auto_blocking_warnings": [],
+      "duplicate_of_detection_id": null,
+      "source_command_id": null
+    },
+    {
+      "fact_type": "RawDetectionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 3,
+      "detection_id": "00000000-0000-0000-0000-000000000102",
+      "estimated_play_monotonic_ns": 112000000000,
+      "emitted_monotonic_ns": 112100000000,
+      "predicted_card_id": "knight",
+      "event_confidence": {
+        "numerator": 88,
+        "denominator": 100
+      },
+      "card_confidence": {
+        "numerator": 75,
+        "denominator": 100
+      },
+      "combined_confidence": {
+        "numerator": 70,
+        "denominator": 100
+      },
+      "vision_config_ref": "vision-golden-v1",
+      "clock_revision": 1,
+      "structural_valid": true,
+      "auto_blocking_warnings": [],
+      "duplicate_of_detection_id": null,
+      "diagnostic_ref": "patch-102",
+      "source_command_id": null
+    },
+    {
+      "fact_type": "DetectionDecisionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 4,
+      "decision_id": "00000000-0000-0000-0000-000000000202",
+      "detection_id": "00000000-0000-0000-0000-000000000102",
+      "event_id": "00000000-0000-0000-0000-000000000302",
+      "decided_at_monotonic_ns": 112200000000,
+      "route": "PENDING_REVIEW",
+      "event_confidence": {
+        "numerator": 88,
+        "denominator": 100
+      },
+      "card_confidence": {
+        "numerator": 75,
+        "denominator": 100
+      },
+      "combined_confidence": {
+        "numerator": 70,
+        "denominator": 100
+      },
+      "policy_ref": "decision-golden-v1",
+      "auto_accept_threshold": {
+        "numerator": 9,
+        "denominator": 10
+      },
+      "review_threshold": {
+        "numerator": 3,
+        "denominator": 5
+      },
+      "structural_valid": true,
+      "auto_blocking_warnings": [],
+      "duplicate_of_detection_id": null,
+      "source_command_id": null
+    },
+    {
+      "fact_type": "UserReviewActionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 5,
+      "action_id": "00000000-0000-0000-0000-000000000405",
+      "occurred_monotonic_ns": 125000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-5",
+      "event_id": "00000000-0000-0000-0000-000000000302",
+      "decision_id": "00000000-0000-0000-0000-000000000202",
+      "confirmed": true
+    },
+    {
+      "fact_type": "UserCorrectionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 6,
+      "action_id": "00000000-0000-0000-0000-000000000406",
+      "occurred_monotonic_ns": 126000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-6",
+      "event_id": "00000000-0000-0000-0000-000000000301",
+      "replacement_card_id": "knight",
+      "corrected_match_time_ns": 4000000000
+    },
+    {
+      "fact_type": "UserCorrectionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 7,
+      "action_id": "00000000-0000-0000-0000-000000000407",
+      "occurred_monotonic_ns": 127000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-7",
+      "event_id": "00000000-0000-0000-0000-000000000301",
+      "replacement_card_id": "giant",
+      "corrected_match_time_ns": 6000000000
+    },
+    {
+      "fact_type": "ManualEventAddedFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 8,
+      "action_id": "00000000-0000-0000-0000-000000000408",
+      "occurred_monotonic_ns": 128000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-8",
+      "event_id": "00000000-0000-0000-0000-000000000303",
+      "card_id": "fireball",
+      "effective_match_time_ns": 13000000000
+    },
+    {
+      "fact_type": "UserActionRevertedFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 9,
+      "action_id": "00000000-0000-0000-0000-000000000409",
+      "occurred_monotonic_ns": 129000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-9",
+      "target_action_id": "00000000-0000-0000-0000-000000000407"
+    },
+    {
+      "fact_type": "EventWithdrawalFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 10,
+      "action_id": "00000000-0000-0000-0000-000000000410",
+      "occurred_monotonic_ns": 130000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-10",
+      "event_id": "00000000-0000-0000-0000-000000000302"
+    },
+    {
+      "fact_type": "EventRestoredFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 11,
+      "action_id": "00000000-0000-0000-0000-000000000411",
+      "occurred_monotonic_ns": 131000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-11",
+      "event_id": "00000000-0000-0000-0000-000000000302"
+    },
+    {
+      "fact_type": "RawDetectionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 12,
+      "detection_id": "00000000-0000-0000-0000-000000000104",
+      "estimated_play_monotonic_ns": 114000000000,
+      "emitted_monotonic_ns": 114100000000,
+      "predicted_card_id": "giant",
+      "event_confidence": {
+        "numerator": 85,
+        "denominator": 100
+      },
+      "card_confidence": {
+        "numerator": 65,
+        "denominator": 100
+      },
+      "combined_confidence": {
+        "numerator": 61,
+        "denominator": 100
+      },
+      "vision_config_ref": "vision-golden-v1",
+      "clock_revision": 1,
+      "structural_valid": true,
+      "auto_blocking_warnings": [],
+      "duplicate_of_detection_id": null,
+      "diagnostic_ref": "patch-104",
+      "source_command_id": null
+    },
+    {
+      "fact_type": "DetectionDecisionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 13,
+      "decision_id": "00000000-0000-0000-0000-000000000204",
+      "detection_id": "00000000-0000-0000-0000-000000000104",
+      "event_id": "00000000-0000-0000-0000-000000000304",
+      "decided_at_monotonic_ns": 114200000000,
+      "route": "PENDING_REVIEW",
+      "event_confidence": {
+        "numerator": 85,
+        "denominator": 100
+      },
+      "card_confidence": {
+        "numerator": 65,
+        "denominator": 100
+      },
+      "combined_confidence": {
+        "numerator": 61,
+        "denominator": 100
+      },
+      "policy_ref": "decision-golden-v1",
+      "auto_accept_threshold": {
+        "numerator": 9,
+        "denominator": 10
+      },
+      "review_threshold": {
+        "numerator": 3,
+        "denominator": 5
+      },
+      "structural_valid": true,
+      "auto_blocking_warnings": [],
+      "duplicate_of_detection_id": null,
+      "source_command_id": null
+    },
+    {
+      "fact_type": "UserReviewActionFact",
+      "session_id": "00000000-0000-0000-0000-000000000001",
+      "generation": 1,
+      "runtime_sequence": 14,
+      "action_id": "00000000-0000-0000-0000-000000000414",
+      "occurred_monotonic_ns": 134000000000,
+      "action_config_ref": "actions-golden-v1",
+      "source_command_id": "command-14",
+      "event_id": "00000000-0000-0000-0000-000000000304",
+      "decision_id": "00000000-0000-0000-0000-000000000204",
+      "confirmed": false
+    }
+  ],
+  "cutoff_runtime_sequence": 14,
+  "query_time_ns": 15000000000,
+  "expected": {
+    "effective_events": [
+      {
+        "event_id": "00000000-0000-0000-0000-000000000301",
+        "card_id": "knight",
+        "effective_match_time_ns": 4000000000,
+        "source": "AUTO_DETECTION",
+        "detection_id": "00000000-0000-0000-0000-000000000101",
+        "decision_id": "00000000-0000-0000-0000-000000000201",
+        "event_confidence": {
+          "numerator": 99,
+          "denominator": 100
+        },
+        "card_confidence": {
+          "numerator": 97,
+          "denominator": 100
+        },
+        "combined_confidence": {
+          "numerator": 96,
+          "denominator": 100
+        },
+        "acceptance_source": "AUTO_ACCEPTED",
+        "activation_runtime_sequence": 2,
+        "contributing_records": [
+          {
+            "record_type": "RawDetectionFact",
+            "runtime_sequence": 1,
+            "record_id": "00000000-0000-0000-0000-000000000101"
+          },
+          {
+            "record_type": "DetectionDecisionFact",
+            "runtime_sequence": 2,
+            "record_id": "00000000-0000-0000-0000-000000000201"
+          },
+          {
+            "record_type": "UserCorrectionFact",
+            "runtime_sequence": 6,
+            "record_id": "00000000-0000-0000-0000-000000000406"
+          },
+          {
+            "record_type": "UserCorrectionFact",
+            "runtime_sequence": 7,
+            "record_id": "00000000-0000-0000-0000-000000000407"
+          },
+          {
+            "record_type": "UserActionRevertedFact",
+            "runtime_sequence": 9,
+            "record_id": "00000000-0000-0000-0000-000000000409"
+          }
+        ],
+        "card_source_action_id": "00000000-0000-0000-0000-000000000406",
+        "time_source_action_id": "00000000-0000-0000-0000-000000000406",
+        "acceptance_source_action_id": null
+      },
+      {
+        "event_id": "00000000-0000-0000-0000-000000000303",
+        "card_id": "fireball",
+        "effective_match_time_ns": 13000000000,
+        "source": "MANUAL",
+        "detection_id": null,
+        "decision_id": null,
+        "event_confidence": null,
+        "card_confidence": null,
+        "combined_confidence": null,
+        "acceptance_source": "MANUAL",
+        "activation_runtime_sequence": 8,
+        "contributing_records": [
+          {
+            "record_type": "ManualEventAddedFact",
+            "runtime_sequence": 8,
+            "record_id": "00000000-0000-0000-0000-000000000408"
+          }
+        ],
+        "card_source_action_id": "00000000-0000-0000-0000-000000000408",
+        "time_source_action_id": "00000000-0000-0000-0000-000000000408",
+        "acceptance_source_action_id": "00000000-0000-0000-0000-000000000408"
+      },
+      {
+        "event_id": "00000000-0000-0000-0000-000000000302",
+        "card_id": "knight",
+        "effective_match_time_ns": 13000000000,
+        "source": "AUTO_DETECTION",
+        "detection_id": "00000000-0000-0000-0000-000000000102",
+        "decision_id": "00000000-0000-0000-0000-000000000202",
+        "event_confidence": {
+          "numerator": 88,
+          "denominator": 100
+        },
+        "card_confidence": {
+          "numerator": 75,
+          "denominator": 100
+        },
+        "combined_confidence": {
+          "numerator": 70,
+          "denominator": 100
+        },
+        "acceptance_source": "USER_CONFIRMED",
+        "activation_runtime_sequence": 11,
+        "contributing_records": [
+          {
+            "record_type": "RawDetectionFact",
+            "runtime_sequence": 3,
+            "record_id": "00000000-0000-0000-0000-000000000102"
+          },
+          {
+            "record_type": "DetectionDecisionFact",
+            "runtime_sequence": 4,
+            "record_id": "00000000-0000-0000-0000-000000000202"
+          },
+          {
+            "record_type": "UserReviewActionFact",
+            "runtime_sequence": 5,
+            "record_id": "00000000-0000-0000-0000-000000000405"
+          },
+          {
+            "record_type": "EventWithdrawalFact",
+            "runtime_sequence": 10,
+            "record_id": "00000000-0000-0000-0000-000000000410"
+          },
+          {
+            "record_type": "EventRestoredFact",
+            "runtime_sequence": 11,
+            "record_id": "00000000-0000-0000-0000-000000000411"
+          }
+        ],
+        "card_source_action_id": null,
+        "time_source_action_id": null,
+        "acceptance_source_action_id": "00000000-0000-0000-0000-000000000405"
+      }
+    ],
+    "revision": 8,
+    "timeline_hash": "5423d1120ec67c07ff927cba7afbdea93faaa46298517b8f610d09db3c3df5b7",
+    "raw_elixir": "-13/6",
+    "display_elixir": "0",
+    "consistency_status": "inconsistent",
+    "is_complete": true,
+    "diagnostics": [
+      {
+        "code": "INSUFFICIENT_ELIXIR_BEFORE_EVENT",
+        "event_id": "00000000-0000-0000-0000-000000000303",
+        "card_id": "fireball",
+        "effective_match_time_ns": 13000000000,
+        "available_elixir": "23/6",
+        "cost_elixir": "4"
+      },
+      {
+        "code": "INSUFFICIENT_ELIXIR_BEFORE_EVENT",
+        "event_id": "00000000-0000-0000-0000-000000000302",
+        "card_id": "knight",
+        "effective_match_time_ns": 13000000000,
+        "available_elixir": "-1/6",
+        "cost_elixir": "3"
+      }
+    ]
+  }
+}
