@@ -360,14 +360,16 @@ def _resolve_event(
             if isinstance(action, UserReviewActionFact)
             and action.action_id not in reverted_action_ids
         ]
-        if active_reviews:
-            latest_review = active_reviews[-1]
-            acceptance_source_action_id = latest_review.action_id
-            if latest_review.confirmed:
+        for review in active_reviews:
+            acceptance_source_action_id = review.action_id
+            if review.confirmed:
+                # Consecutive confirmations update review provenance, while
+                # the first confirmation after rejection/pending owns order.
+                if eligibility != "EFFECTIVE":
+                    activation_sequence = review.runtime_sequence
                 eligibility = "EFFECTIVE"
                 status = "USER_CONFIRMED"
                 acceptance_source = "USER_CONFIRMED"
-                activation_sequence = latest_review.runtime_sequence
             else:
                 eligibility = "NONE"
                 status = "USER_REJECTED"
@@ -629,6 +631,8 @@ def project_timeline(
             assert raw is not None
             try:
                 match_time = clock_model.project(raw.estimated_play_monotonic_ns)
+                if match_time < 0:
+                    raise ValueError("projected match time must be non-negative")
             except ValueError:
                 diagnostics.append(TimelineDiagnostic("UNPROJECTABLE_DETECTION", ref))
                 match_time = None

@@ -7,12 +7,14 @@ from uuid import UUID
 
 import pytest
 
+from cr_elixir_tracker.domain.cards import CardCatalog, CardDefinition, CardType
 from cr_elixir_tracker.domain.clock import ClockModelState
 from cr_elixir_tracker.domain.confidence import (
     ConfidencePolicy,
     DecisionContext,
     decide_detection,
 )
+from cr_elixir_tracker.domain.elixir import ConsistencyStatus, calculate_elixir
 from cr_elixir_tracker.domain.ids import (
     ActionId,
     DecisionId,
@@ -20,6 +22,8 @@ from cr_elixir_tracker.domain.ids import (
     EventId,
     SessionId,
 )
+from cr_elixir_tracker.domain.rules import GameRuleSet, MatchPhase, RegenerationModel
+from cr_elixir_tracker.domain.time_values import RationalRate
 from cr_elixir_tracker.domain.timeline import EffectivePlayEvent, project_timeline
 from cr_elixir_tracker.domain.timeline_facts import (
     EventRestoredFact,
@@ -257,6 +261,157 @@ def test_confirmation_activates_pending_and_revert_returns_it_to_pending():
     candidate, = undone.view.pending_reviews
     assert candidate.event_id == pending.event_id
     assert undone.view.recent_statuses[0].status == "PENDING_REVIEW"
+
+
+def test_repeated_confirmation_preserves_activation_order_hash_and_revision():
+    detection, pending = pending_base()
+    confirm = review(1, 1, 1, 3, True)
+    peer = manual(2, 2, 4, match_time=100)
+    repeated = review(1, 1, 3, 5, True)
+    records = [detection, pending, confirm, peer, repeated]
+    before = project(records, 4)
+    after = project(records, 5)
+    extended = project_timeline(
+        records, 5, clock_model=CLOCK, previous_projection=before,
+    )
+
+    for result in (before, after, extended):
+        assert [event.event_id for event in result.view.effective_events] == [
+            pending.event_id, peer.event_id,
+        ]
+        assert [
+            event.activation_runtime_sequence for event in result.view.effective_events
+        ] == [3, 4]
+        assert result.view.revision == 2
+        assert result.view.timeline_hash == before.view.timeline_hash
+    event = after.view.effective_events[0]
+    assert event.acceptance_source_action_id == repeated.action_id
+    assert [ref.runtime_sequence for ref in event.contributing_records] == [1, 2, 3, 5]
+    assert after.view.recent_statuses[0].runtime_sequence == 5
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_order", "activation", "acceptance", "revision"),
+    [(1, [2, 1], 5, 3, 3), (3, [1, 2], 3, 1, 2)],
+)
+def test_reverting_either_confirmation_recomputes_surviving_activation(
+    target, expected_order, activation, acceptance, revision,
+):
+    detection, pending = pending_base()
+    records = [
+        detection, pending, review(1, 1, 1, 3, True),
+        manual(2, 2, 4, match_time=100), review(1, 1, 3, 5, True),
+        revert(target, 4, 6),
+    ]
+
+    result = project(records, 6)
+
+    assert [event.event_id for event in result.view.effective_events] == [
+        EventId(UUID(int=number)) for number in expected_order
+    ]
+    event = next(
+        event for event in result.view.effective_events
+        if event.event_id == pending.event_id
+    )
+    assert event.activation_runtime_sequence == activation
+    assert event.acceptance_source_action_id == action_id(acceptance)
+    assert result.view.revision == revision
+
+
+@pytest.mark.parametrize("completion", ["card", "time", "restore"])
+def test_repeated_confirmation_preserves_activation_after_semantics_complete(
+    completion,
+):
+    detection, pending = pending_base()
+    clock = CLOCK
+    if completion == "card":
+        detection = replace(detection, predicted_card_id=None)
+    elif completion == "time":
+        clock = ClockModelState.initial(1_200)
+    records = [detection, pending, review(1, 1, 1, 3, True)]
+    if completion == "restore":
+        records += [withdraw(1, 2, 4), restore(1, 3, 5)]
+        activation = 5
+    else:
+        records += [correction(
+            1, 2, 4,
+            replacement_card_id="knight" if completion == "card" else None,
+            corrected_match_time_ns=100 if completion == "time" else None,
+        )]
+        activation = 4
+    peer = manual(2, 10, activation + 1, match_time=100)
+    repeated = review(1, 1, 11, activation + 2, True)
+    before = project([*records, peer], clock=clock)
+    after = project([*records, peer, repeated], clock=clock)
+
+    assert [event.event_id for event in after.view.effective_events] == [
+        pending.event_id, peer.event_id,
+    ]
+    event = after.view.effective_events[0]
+    assert event.activation_runtime_sequence == activation
+    assert event.acceptance_source_action_id == repeated.action_id
+    assert after.view.timeline_hash == before.view.timeline_hash
+    assert after.view.revision == before.view.revision
+
+
+@pytest.mark.parametrize("initial_confirm", [False, True])
+def test_confirmation_run_restarts_after_rejection(initial_confirm):
+    detection, pending = pending_base()
+    records = [detection, pending]
+    if initial_confirm:
+        records.append(review(1, 1, 1, 3, True))
+    records += [review(1, 1, 2, 4, False), review(1, 1, 3, 5, True)]
+    peer = manual(2, 4, 6, match_time=100)
+    repeated = review(1, 1, 5, 7, True)
+    before = project([*records, peer])
+    after = project([*records, peer, repeated])
+
+    assert [event.event_id for event in after.view.effective_events] == [
+        pending.event_id, peer.event_id,
+    ]
+    assert after.view.effective_events[0].activation_runtime_sequence == 5
+    assert after.view.effective_events[0].acceptance_source_action_id == repeated.action_id
+    assert after.view.revision == before.view.revision == (4 if initial_confirm else 2)
+    assert after.view.timeline_hash == before.view.timeline_hash
+
+
+def test_repeated_confirmation_preserves_elixir_unknown_cost_stop():
+    detection, pending = pending_base()
+    detection = replace(detection, predicted_card_id="missing-card")
+    records = [
+        detection, pending, review(1, 1, 1, 3, True),
+        manual(2, 2, 4, card_id="knight", match_time=100),
+        review(1, 1, 3, 5, True),
+    ]
+    rules = GameRuleSet(
+        rule_config_ref="review-rules-v1",
+        initial_elixir=5,
+        maximum_elixir=10,
+        phases=(MatchPhase("only", 0, 200, RationalRate(0, 1)),),
+        maximum_match_time_ns=200,
+        regeneration_model=RegenerationModel.CONTINUOUS_RATE,
+    )
+    cards = CardCatalog((
+        CardDefinition("knight", "Knight", 3, CardType.TROOP, True),
+    ))
+
+    for cutoff in (4, 5):
+        result = calculate_elixir(
+            project(records, cutoff).view, rules, cards, 100, trace=True,
+        )
+
+        assert result.raw_estimated_elixir == Fraction(5)
+        assert result.physical_display_elixir == Fraction(5)
+        assert result.consistency_status is ConsistencyStatus.INCOMPLETE
+        assert result.is_complete is False
+        assert [
+            (item.start_match_time_ns, item.end_match_time_ns, item.event_id)
+            for item in result.trace
+        ] == [(0, 100, None)]
+        assert [
+            (item.code, item.event_id, item.available_elixir)
+            for item in result.diagnostics
+        ] == [("UNKNOWN_CARD_ID", pending.event_id, Fraction(5))]
 
 
 def test_rejection_never_activates_and_revert_restores_pending_eligibility():

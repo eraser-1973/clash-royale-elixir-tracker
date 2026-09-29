@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
+from uuid import UUID
 
 from cr_elixir_tracker.domain.ids import DecisionId, EventId
 from cr_elixir_tracker.domain.timeline_facts import (
@@ -34,6 +35,8 @@ def _require_confidence(value: object, name: str) -> None:
 def _require_typed_id(value: object, expected_type: type, name: str) -> None:
     if not isinstance(value, expected_type):
         raise TypeError(f"{name} must be a {expected_type.__name__}")
+    if type(value.value) is not UUID:
+        raise TypeError(f"{name} must contain an exact UUID value")
 
 
 def _require_integer(value: object, name: str) -> None:

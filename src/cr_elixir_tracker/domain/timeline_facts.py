@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from fractions import Fraction
+from uuid import UUID
 
 from cr_elixir_tracker.domain.ids import (
     ActionId,
@@ -19,6 +20,8 @@ _DECISION_ROUTES = frozenset({"AUTO_ACCEPTED", "PENDING_REVIEW", "RECORD_ONLY"})
 def _require_typed_id(value: object, expected_type: type, name: str) -> None:
     if not isinstance(value, expected_type):
         raise TypeError(f"{name} must be an {expected_type.__name__}")
+    if type(value.value) is not UUID:
+        raise TypeError(f"{name} must contain an exact UUID value")
 
 
 def _require_integer(value: object, name: str) -> None:

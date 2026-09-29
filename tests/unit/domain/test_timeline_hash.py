@@ -364,13 +364,11 @@ def test_canonical_hash_rejects_event_id_whose_wrapped_value_is_not_uuid(
         pytest.param(object(), id="opaque-object"),
     ],
 )
-def test_manual_projection_rejects_event_id_whose_wrapped_value_is_not_uuid(
+def test_manual_fact_rejects_event_id_whose_wrapped_value_is_not_uuid(
     wrapped_value,
 ):
-    malformed = replace(manual(1, 1, 1), event_id=EventId(wrapped_value))
-
     with pytest.raises(TypeError, match="event_id.*UUID"):
-        project([malformed], 1)
+        replace(manual(1, 1, 1), event_id=EventId(wrapped_value))
 
 
 def test_only_membership_card_time_and_resulting_order_affect_hash():
@@ -560,7 +558,14 @@ def test_explicit_corrected_time_locks_clock_and_preserves_previous_revision():
     assert before.view.timeline_hash == after.view.timeline_hash
 
 
-def test_active_corrected_time_survives_clock_that_cannot_project_detection():
+@pytest.mark.parametrize(
+    "unprojectable_clock",
+    [ClockModelState.initial(1_200), ClockModelState((ClockSegment(900, -300, 1, 1),))],
+    ids=["before-anchor", "negative-time"],
+)
+def test_active_corrected_time_survives_clock_that_cannot_project_detection(
+    unprojectable_clock,
+):
     detection = raw()
     accepted = decision(detection)
     locked = correction(
@@ -575,7 +580,7 @@ def test_active_corrected_time_survives_clock_that_cannot_project_detection():
     after = project(
         records,
         3,
-        clock=ClockModelState.initial(1_200),
+        clock=unprojectable_clock,
         previous=before,
     )
 
@@ -590,7 +595,14 @@ def test_active_corrected_time_survives_clock_that_cannot_project_detection():
     assert after.view.timeline_hash == before.view.timeline_hash
 
 
-def test_corrected_time_revert_and_later_correction_toggle_unprojectable_event():
+@pytest.mark.parametrize(
+    "unprojectable_clock",
+    [ClockModelState.initial(1_200), ClockModelState((ClockSegment(900, -300, 1, 1),))],
+    ids=["before-anchor", "negative-time"],
+)
+def test_corrected_time_revert_and_later_correction_toggle_unprojectable_event(
+    unprojectable_clock,
+):
     detection = raw()
     accepted = decision(detection)
     first_time = correction(
@@ -609,7 +621,6 @@ def test_corrected_time_revert_and_later_correction_toggle_unprojectable_event()
         corrected_match_time_ns=500,
     )
     records = [detection, accepted, first_time, undo, later_time]
-    unprojectable_clock = ClockModelState.initial(1_200)
 
     base = project(records, 2, clock=unprojectable_clock)
     active = project(records, 3, clock=unprojectable_clock)
@@ -644,7 +655,14 @@ def test_corrected_time_revert_and_later_correction_toggle_unprojectable_event()
         ]
 
 
-def test_corrected_time_preserves_pending_confirmation_acceptance_semantics():
+@pytest.mark.parametrize(
+    "unprojectable_clock",
+    [ClockModelState.initial(1_200), ClockModelState((ClockSegment(900, -300, 1, 1),))],
+    ids=["before-anchor", "negative-time"],
+)
+def test_corrected_time_preserves_pending_confirmation_acceptance_semantics(
+    unprojectable_clock,
+):
     detection = raw(
         card_confidence=Fraction(4, 5),
         combined_confidence=Fraction(4, 5),
@@ -659,7 +677,7 @@ def test_corrected_time_preserves_pending_confirmation_acceptance_semantics():
         corrected_match_time_ns=450,
     )
     records = [detection, pending, confirm, supply_time]
-    result = project(records, 4, clock=ClockModelState.initial(1_200))
+    result = project(records, 4, clock=unprojectable_clock)
 
     event, = result.view.effective_events
     assert (event.card_id, event.effective_match_time_ns) == ("knight", 450)
@@ -670,6 +688,51 @@ def test_corrected_time_preserves_pending_confirmation_acceptance_semantics():
     assert [item.code for item in result.diagnostics] == [
         "UNPROJECTABLE_DETECTION",
     ]
+
+
+@pytest.mark.parametrize("route", ["AUTO_ACCEPTED", "PENDING_REVIEW"])
+def test_negative_clock_projection_is_unprojectable_without_blocking_peer(route):
+    detection = raw()
+    routed = decision(detection, route=route)
+    peer = manual(2, 1, 3, match_time=100)
+    negative_clock = ClockModelState((ClockSegment(900, -300, 1, 1),))
+
+    result = project([detection, routed, peer], 3, clock=negative_clock)
+
+    assert [event.event_id for event in result.view.effective_events] == [peer.event_id]
+    assert result.view.pending_reviews == ()
+    assert [item.event_id for item in result.view.recent_statuses] == [peer.event_id]
+    assert [(item.code, item.runtime_sequence) for item in result.diagnostics] == [
+        ("UNPROJECTABLE_DETECTION", 2),
+    ]
+    assert result.view.revision == 1
+
+
+def test_negative_clock_pending_time_correction_recovers_review_and_revert_hides_it():
+    detection = raw()
+    pending = decision(detection, route="PENDING_REVIEW")
+    peer = manual(2, 1, 3, match_time=100)
+    corrected = correction(
+        1, 2, 4, replacement_card_id=None, corrected_match_time_ns=450,
+    )
+    undo = revert(2, 3, 5)
+    records = [detection, pending, peer, corrected, undo]
+    negative_clock = ClockModelState((ClockSegment(900, -300, 1, 1),))
+
+    before = project(records, 3, clock=negative_clock)
+    recovered = project(records, 4, clock=negative_clock, previous=before)
+    reverted = project(records, 5, clock=negative_clock, previous=recovered)
+
+    assert before.view.pending_reviews == reverted.view.pending_reviews == ()
+    candidate, = recovered.view.pending_reviews
+    assert (candidate.event_id, candidate.effective_match_time_ns) == (pending.event_id, 450)
+    assert [ref.runtime_sequence for ref in candidate.contributing_records] == [1, 2, 4]
+    for result in (before, recovered, reverted):
+        assert [event.event_id for event in result.view.effective_events] == [peer.event_id]
+        assert result.view.revision == 1
+        assert result.view.timeline_hash == before.view.timeline_hash
+        assert [item.code for item in result.diagnostics] == ["UNPROJECTABLE_DETECTION"]
+    assert detection.estimated_play_monotonic_ns == 1_100
 
 
 def test_cutoff_extension_counts_reprojection_then_each_subsequent_transition():

@@ -3,6 +3,7 @@ from fractions import Fraction
 from pathlib import Path
 import subprocess
 import sys
+from uuid import UUID
 
 import pytest
 
@@ -261,6 +262,38 @@ def test_context_rejects_invalid_coordinator_owned_values(
 ):
     with pytest.raises(error, match=message):
         replace(context, **{field: invalid})
+
+
+class UUIDSubclass(UUID):
+    pass
+
+
+@pytest.mark.parametrize("field", ["decision_id", "event_id"])
+@pytest.mark.parametrize(
+    "payload",
+    ["not-a-uuid", True, 1, 1.0, [], object(), UUIDSubclass(int=1)],
+    ids=["string", "bool", "int", "float", "list", "object", "uuid-subclass"],
+)
+def test_context_rejects_a_malformed_nested_id_payload(context, field, payload):
+    wrapper = type(getattr(context, field))
+
+    with pytest.raises(TypeError, match=rf"{field}.*UUID"):
+        replace(context, **{field: wrapper(payload)})
+
+
+@pytest.mark.parametrize("field", ["decision_id", "event_id"])
+def test_context_does_not_retain_a_mutable_id_alias(context, field):
+    backing = [getattr(context, field).value]
+    wrapper = type(getattr(context, field))
+    accepted = []
+    try:
+        accepted.append(replace(context, **{field: wrapper(backing)}))
+    except TypeError:
+        pass
+
+    backing.append("changed after construction")
+
+    assert accepted == [], "mutable nested identity escaped into decision context"
 
 
 def test_confidence_import_does_not_load_card_or_elixir_modules():

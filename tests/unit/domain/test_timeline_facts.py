@@ -1,5 +1,6 @@
 from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
+from uuid import UUID
 
 import pytest
 
@@ -29,6 +30,28 @@ DECISION_ID = DecisionId.parse("33333333-3333-3333-3333-333333333333")
 EVENT_ID = EventId.parse("44444444-4444-4444-4444-444444444444")
 ACTION_ID = ActionId.parse("55555555-5555-5555-5555-555555555555")
 TARGET_ACTION_ID = ActionId.parse("66666666-6666-6666-6666-666666666666")
+
+FACT_ID_FIELDS = [
+    (fixture, field)
+    for fixture, fields in (
+        ("raw_detection", ("session_id", "detection_id", "duplicate_of_detection_id")),
+        ("decision", (
+            "session_id", "decision_id", "detection_id", "event_id",
+            "duplicate_of_detection_id",
+        )),
+        ("review_action", ("session_id", "action_id", "event_id", "decision_id")),
+        ("correction", ("session_id", "action_id", "event_id")),
+        ("manual_event", ("session_id", "action_id", "event_id")),
+        ("withdrawal", ("session_id", "action_id", "event_id")),
+        ("restoration", ("session_id", "action_id", "event_id")),
+        ("revert_action", ("session_id", "action_id", "target_action_id")),
+    )
+    for field in fields
+]
+
+
+class UUIDSubclass(UUID):
+    pass
 
 
 @pytest.fixture
@@ -508,6 +531,38 @@ def test_each_typed_id_field_rejects_an_untyped_value(
 
     with pytest.raises(TypeError, match=rf"{field}.*{expected_type_name}"):
         replace(fact, **{field: "not-a-typed-id"})
+
+
+@pytest.mark.parametrize(("fact_fixture_name", "field"), FACT_ID_FIELDS)
+@pytest.mark.parametrize(
+    "payload",
+    ["not-a-uuid", True, 1, 1.0, [], object(), UUIDSubclass(int=1)],
+    ids=["string", "bool", "int", "float", "list", "object", "uuid-subclass"],
+)
+def test_each_fact_id_rejects_a_malformed_nested_payload(
+    request, fact_fixture_name, field, payload
+):
+    fact = request.getfixturevalue(fact_fixture_name)
+    wrapper = type(getattr(fact, field))
+
+    with pytest.raises(TypeError, match=rf"{field}.*UUID"):
+        replace(fact, **{field: wrapper(payload)})
+
+
+def test_mutable_session_alias_cannot_enter_accepted_facts(raw_detection, decision):
+    backing = [SESSION_ID.value]
+    shared_id = SessionId(backing)
+    accepted = []
+    for fact in (raw_detection, decision):
+        try:
+            accepted.append(replace(fact, session_id=shared_id))
+        except TypeError:
+            pass
+
+    backing.append("changed after construction")
+
+    assert accepted == [], "mutable nested identity escaped into frozen facts"
+    assert raw_detection.session_id == decision.session_id == SESSION_ID
 
 
 @pytest.mark.parametrize("fact_fixture_name", ["raw_detection", "decision"])
