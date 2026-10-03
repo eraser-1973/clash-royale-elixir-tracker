@@ -5,6 +5,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import threading
 from uuid import UUID
 
 import pytest
@@ -15,6 +16,7 @@ from cr_elixir_tracker.application.session_facts import SessionStartedFact
 from cr_elixir_tracker.persistence.audit import AuditRecord
 from cr_elixir_tracker.persistence.codec import build_default_codec
 from cr_elixir_tracker.persistence.sqlite_store import DurabilityProfile, SQLiteAuditStore
+import cr_elixir_tracker.persistence.sqlite_store as sqlite_store_module
 
 
 SESSION = SessionId.parse("00000000-0000-4000-8000-000000000001")
@@ -151,6 +153,72 @@ def test_exhausted_busy_and_checksum_failure_do_not_advance_watermark(tmp_path):
             store.append((replace(record(1), payload={"value": 99}),))
         assert waits == [5]
         assert store.read_session(SESSION, 1, 99) == ()
+
+
+def test_failed_submission_cannot_be_displaced_by_same_id_with_changed_envelope(tmp_path):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as store:
+        with sqlite3.connect(path) as connection:
+            connection.execute("""CREATE TRIGGER stop_first BEFORE INSERT ON audit_records
+                WHEN NEW.runtime_sequence = 1 BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        original = record(1, payload={"value": "original"})
+        with pytest.raises(sqlite3.IntegrityError, match="write failed"):
+            store.append((original,))
+        assert store.operational_state(SESSION, 1).critical_backlog_count == 1
+
+        replacement = record(2, record_id=original.record_id, payload={"value": "replacement"})
+        with pytest.raises(sqlite3.IntegrityError, match="pending"):
+            store.append((replacement,))
+        assert store.read_session(SESSION, 1, 99) == ()
+        assert store.operational_state(SESSION, 1).critical_backlog_count == 1
+
+        with sqlite3.connect(path) as connection:
+            connection.execute("DROP TRIGGER stop_first")
+        retry = replace(original, recorded_at_monotonic_ns=999)
+        assert store.append((retry,)).new_records == 1
+        assert store.operational_state(SESSION, 1).critical_backlog_count == 0
+        assert store.read_session(SESSION, 1, 99)[0].payload["value"] == "original"
+
+
+def test_nonowner_close_cannot_strand_writer_ownership(tmp_path):
+    path = tmp_path / "audit.db"
+    store = SQLiteAuditStore.open(path)
+    errors = []
+
+    def close_from_other_thread():
+        try:
+            store.close()
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=close_from_other_thread)
+    thread.start()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    store.append((record(1),))
+    store.close()
+    with SQLiteAuditStore.open(path) as reopened:
+        assert [r.runtime_sequence for r in reopened.read_session(SESSION, 1, 99)] == [1]
+
+
+def test_database_created_between_precheck_and_lock_is_unverified(tmp_path, monkeypatch):
+    seed = tmp_path / "seed.db"
+    with SQLiteAuditStore.open(seed) as seed_store:
+        seed_store.append((record(1),))
+    target = tmp_path / "race.db"
+    original_lock = sqlite_store_module._lock_file
+
+    def create_database_just_before_lock(handle):
+        with sqlite3.connect(seed) as source, sqlite3.connect(target) as destination:
+            source.backup(destination)
+        original_lock(handle)
+
+    monkeypatch.setattr(sqlite_store_module, "_lock_file", create_database_just_before_lock)
+    with SQLiteAuditStore.open(target) as store:
+        state = store.operational_state(SESSION, 1)
+        assert state.last_committed_runtime_sequence == 1
+        assert not state.submission_history_verified
 
 
 def test_nonbusy_sqlite_write_error_rolls_back_without_retry(tmp_path):

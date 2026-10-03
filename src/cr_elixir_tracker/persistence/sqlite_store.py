@@ -179,9 +179,9 @@ class SQLiteAuditStore:
         self._readonly = readonly
         self._lock_handle = lock_handle
         self._closed = False
-        self._owner_thread = threading.get_ident() if not readonly else None
+        self._owner_thread = threading.get_ident()
         self._wait = wait or (lambda milliseconds: time.sleep(milliseconds / 1000))
-        self._submitted: dict[tuple[str, int], dict[UUID, int]] = {}
+        self._submitted: dict[tuple[str, int], dict[UUID, tuple[object, ...]]] = {}
         self._last_enqueued: dict[tuple[str, int], int] = {}
         self._submission_history_verified = submission_history_verified
 
@@ -192,7 +192,6 @@ class SQLiteAuditStore:
         profile = DurabilityProfile() if profile is None else profile
         if not isinstance(profile, DurabilityProfile):
             raise TypeError("profile must be DurabilityProfile")
-        new_database = not path.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
         with _WRITERS_LOCK:
             if path in _WRITERS:
@@ -206,6 +205,7 @@ class SQLiteAuditStore:
                 _lock_file(handle)
             except (OSError, BlockingIOError) as exc:
                 raise RuntimeError("SQLite audit writer already owned for this database") from exc
+            new_database = not path.exists()
             connection = sqlite3.connect(path, timeout=profile.busy_timeout_ms / 1000,
                                          isolation_level=None)
             connection.row_factory = sqlite3.Row
@@ -344,15 +344,25 @@ class SQLiteAuditStore:
                 raise sqlite3.IntegrityError(f"checksum mismatch for record {record.record_id}")
         key = (str(first.session_id), first.generation)
         submitted = self._submitted.setdefault(key, {})
+        pending_values: dict[UUID, tuple[object, ...]] = {}
         for record in batch:
-            submitted[record.record_id] = record.runtime_sequence
+            values = _row_values(record)
+            earlier = pending_values.get(record.record_id, submitted.get(record.record_id))
+            if earlier is not None and earlier != values:
+                raise sqlite3.IntegrityError(
+                    f"conflicting pending audit record: {record.record_id}"
+                )
+            pending_values[record.record_id] = values
+        submitted.update(pending_values)
+        for record in batch:
             self._last_enqueued[key] = max(self._last_enqueued.get(key, 0),
                                            record.runtime_sequence)
         for attempt in range(1, self.profile.max_attempts + 1):
             try:
                 new_records, duplicates = self._append_transaction(batch)
                 for record in batch:
-                    submitted.pop(record.record_id, None)
+                    if submitted.get(record.record_id) == pending_values[record.record_id]:
+                        submitted.pop(record.record_id)
                 watermark = self._contiguous_watermark(first.session_id, first.generation)
                 return AppendReceipt(first.session_id, first.generation, len(batch),
                                      new_records, duplicates, watermark)
@@ -469,13 +479,17 @@ class SQLiteAuditStore:
     def close(self) -> None:
         if self._closed:
             return
-        self._closed = True
+        if threading.get_ident() != self._owner_thread:
+            raise RuntimeError("SQLite audit store must be closed by its owner thread")
         self._connection.close()
         if self._lock_handle is not None:
-            _unlock_file(self._lock_handle)
-            self._lock_handle.close()
-            with _WRITERS_LOCK:
-                _WRITERS.discard(self.path)
+            try:
+                _unlock_file(self._lock_handle)
+            finally:
+                self._lock_handle.close()
+                with _WRITERS_LOCK:
+                    _WRITERS.discard(self.path)
+        self._closed = True
 
     def __enter__(self) -> "SQLiteAuditStore":
         return self
