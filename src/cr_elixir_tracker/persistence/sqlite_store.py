@@ -1,7 +1,7 @@
 """Single-writer SQLite audit store with immutable, ordered records."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 import json
 import os
 from pathlib import Path
@@ -11,10 +11,14 @@ import time
 from uuid import UUID
 
 from cr_elixir_tracker.domain.ids import SessionId
-from cr_elixir_tracker.persistence.audit import AuditRecord, canonical_json_bytes
+from cr_elixir_tracker.application.session_facts import CommandIntentFact, CommandCompletedFact
+from cr_elixir_tracker.persistence.audit import (
+    AuditRecord, FrozenConfigBundle, SessionManifest, SessionEndManifest,
+    canonical_json_bytes, content_hash,
+)
 
 
-DATABASE_SCHEMA_VERSION = 1
+DATABASE_SCHEMA_VERSION = 2
 _WRITERS: set[Path] = set()
 _WRITERS_LOCK = threading.Lock()
 _IMMUTABLE_COLUMNS = (
@@ -44,7 +48,9 @@ class DurabilityProfile:
     def __post_init__(self) -> None:
         if not self.name or type(self.name) is not str:
             raise ValueError("profile name must be non-empty")
-        if self.schema_version != 1 or self.database_schema_version != DATABASE_SCHEMA_VERSION:
+        if (type(self.schema_version) is not int or self.schema_version != 1
+                or type(self.database_schema_version) is not int
+                or self.database_schema_version != DATABASE_SCHEMA_VERSION):
             raise ValueError("unsupported profile or database schema version")
         if self.journal_mode != "WAL" or self.synchronous not in ("FULL", "EXTRA"):
             raise ValueError("audit durability requires WAL and FULL or EXTRA synchronous")
@@ -104,6 +110,21 @@ def _unlock_file(handle) -> None:
 
 def _canonical_text(value: object) -> str:
     return canonical_json_bytes(value).decode("utf-8")
+
+
+def _profile_body(profile: DurabilityProfile) -> dict[str, object]:
+    body = {field.name: getattr(profile, field.name) for field in fields(DurabilityProfile)}
+    body["config_version"] = profile.name
+    return body
+
+
+def _profile_from_body(body: object) -> DurabilityProfile:
+    if not isinstance(body, dict):
+        raise ValueError("persisted durability profile must be a JSON object")
+    names = {field.name for field in fields(DurabilityProfile)}
+    if set(body) != names | {"config_version"} or body["config_version"] != body["name"]:
+        raise ValueError("persisted durability profile fields mismatch")
+    return DurabilityProfile(**{name: body[name] for name in names})
 
 
 def _reject_float(_value: str) -> object:
@@ -215,10 +236,12 @@ class SQLiteAuditStore:
                 raise sqlite3.OperationalError("SQLite WAL mode unavailable")
             connection.execute(f"PRAGMA synchronous={profile.synchronous}")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, profile.database_schema_version):
+            if version not in (0, 1, profile.database_schema_version):
                 raise ValueError(f"unsupported database schema version: {version}")
             if version == 0:
                 cls._create_schema(connection, profile.database_schema_version)
+            elif version == 1:
+                cls._migrate_schema_1(connection)
             return cls(path, connection, profile, readonly=False, lock_handle=handle, wait=wait,
                        submission_history_verified=new_database)
         except BaseException:
@@ -302,12 +325,44 @@ class SQLiteAuditStore:
                 result_json TEXT NOT NULL,
                 PRIMARY KEY(session_id, generation, command_id)
             );
+            CREATE TABLE session_ends (
+                session_id TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                schema_version INTEGER NOT NULL,
+                end_json TEXT NOT NULL,
+                PRIMARY KEY(session_id, generation)
+            );
+            CREATE TABLE session_end_invalidations (
+                session_id TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                first_submitted_runtime_sequence INTEGER NOT NULL,
+                PRIMARY KEY(session_id, generation)
+            );
         """)
         try:
             connection.execute(f"PRAGMA user_version={version}")
             connection.execute("COMMIT")
         except BaseException:
             connection.execute("ROLLBACK")
+            raise
+
+    @staticmethod
+    def _migrate_schema_1(connection: sqlite3.Connection) -> None:
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("""CREATE TABLE session_ends (
+                session_id TEXT NOT NULL, generation INTEGER NOT NULL,
+                schema_version INTEGER NOT NULL, end_json TEXT NOT NULL,
+                PRIMARY KEY(session_id, generation))""")
+            connection.execute("""CREATE TABLE session_end_invalidations (
+                session_id TEXT NOT NULL, generation INTEGER NOT NULL,
+                first_submitted_runtime_sequence INTEGER NOT NULL,
+                PRIMARY KEY(session_id, generation))""")
+            connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
+            connection.execute("COMMIT")
+        except BaseException:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
             raise
 
     def _require_open(self) -> None:
@@ -329,6 +384,210 @@ class SQLiteAuditStore:
             self._connection.execute("PRAGMA user_version").fetchone()[0],
         )
 
+    def begin_session(self, manifest: SessionManifest) -> SessionManifest:
+        """Atomically freeze exact config bodies and the active SQLite policy."""
+        self._require_writer()
+        if type(manifest) is not SessionManifest:
+            raise TypeError("manifest must be SessionManifest")
+        if manifest.durability_profile != self.profile:
+            raise ValueError("session durability profile differs from writer profile")
+        bundle = manifest.frozen_config_bundle
+        if dict(bundle.canonical_bodies["durability_profile"]) != _profile_body(self.profile):
+            raise ValueError("frozen durability profile body differs from active profile")
+        document = {
+            "schema_version": 1,
+            "session_id": str(manifest.session_id), "generation": manifest.generation,
+            "config_hashes": bundle.content_hashes,
+            "resource_manifest_hash": bundle.resource_manifest_hash,
+            "bundle_hash": content_hash({
+                "schema_version": bundle.schema_version,
+                "content_hashes": bundle.content_hashes,
+                "resource_manifest_hash": bundle.resource_manifest_hash,
+            }),
+            "durability_profile_hash": bundle.content_hashes["durability_profile"],
+        }
+        serialized = _canonical_text(document)
+        key = (str(manifest.session_id), manifest.generation)
+        connection = self._connection
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT manifest_json FROM sessions WHERE session_id=? AND generation=?", key,
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != serialized:
+                    raise sqlite3.IntegrityError("conflicting immutable session manifest")
+                self.load_session_manifest(manifest.session_id, manifest.generation)
+            else:
+                snapshots = [(name, body, bundle.content_hashes[name])
+                             for name, body in bundle.canonical_bodies.items()]
+                snapshots.append(("resource_manifest", bundle.resource_manifest,
+                                  bundle.resource_manifest_hash))
+                for name, body, digest in snapshots:
+                    raw = _canonical_text(body)
+                    if content_hash(body) != digest:
+                        raise ValueError(f"{name} hash/body mismatch")
+                    row = connection.execute(
+                        "SELECT canonical_json FROM config_snapshots WHERE content_hash=?",
+                        (digest,),
+                    ).fetchone()
+                    if row is not None and row[0] != raw:
+                        raise sqlite3.IntegrityError(f"stored {name} hash/body mismatch")
+                    if row is None:
+                        connection.execute(
+                            "INSERT INTO config_snapshots VALUES (?,?,?)", (digest, 1, raw),
+                        )
+                connection.execute(
+                    "INSERT INTO sessions VALUES (?,?,?,?)", (*key, 1, serialized),
+                )
+            connection.execute("COMMIT")
+        except BaseException:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
+        return manifest
+
+    def _load_snapshot(self, digest: str) -> dict[str, object]:
+        row = self._connection.execute(
+            "SELECT schema_version,canonical_json FROM config_snapshots WHERE content_hash=?",
+            (digest,),
+        ).fetchone()
+        if row is None or row[0] != 1:
+            raise sqlite3.IntegrityError(f"missing or unsupported config snapshot: {digest}")
+        body = _parse_canonical_json(row[1])
+        if not isinstance(body, dict) or content_hash(body) != digest:
+            raise sqlite3.IntegrityError(f"config snapshot hash mismatch: {digest}")
+        return body
+
+    def load_session_manifest(self, session_id: SessionId,
+                              generation: int) -> SessionManifest | None:
+        self._require_open()
+        row = self._connection.execute(
+            "SELECT schema_version,manifest_json FROM sessions WHERE session_id=? AND generation=?",
+            (str(session_id), generation),
+        ).fetchone()
+        if row is None:
+            return None
+        if row[0] != 1:
+            raise ValueError("unsupported session manifest schema")
+        document = _parse_canonical_json(row[1])
+        if document["session_id"] != str(session_id) or document["generation"] != generation:
+            raise sqlite3.IntegrityError("session manifest identity mismatch")
+        hashes = document["config_hashes"]
+        resources = self._load_snapshot(document["resource_manifest_hash"])
+        bodies = {name: self._load_snapshot(digest) for name, digest in hashes.items()}
+        bundle = FrozenConfigBundle(1, bodies, hashes, resources,
+                                    document["resource_manifest_hash"])
+        expected = content_hash({
+            "schema_version": 1, "content_hashes": hashes,
+            "resource_manifest_hash": bundle.resource_manifest_hash,
+        })
+        if document["bundle_hash"] != expected or document["durability_profile_hash"] != hashes["durability_profile"]:
+            raise sqlite3.IntegrityError("session bundle hash mismatch")
+        profile = _profile_from_body(bodies["durability_profile"])
+        return SessionManifest(session_id, generation, bundle, profile)
+
+    def load_frozen_config(self, session_id: SessionId, generation: int,
+                           kind: str) -> object:
+        manifest = self.load_session_manifest(session_id, generation)
+        if manifest is None:
+            raise KeyError("unknown session")
+        if kind == "resource_manifest":
+            return manifest.frozen_config_bundle.resource_manifest
+        return manifest.frozen_config_bundle.canonical_bodies[kind]
+
+    def end_session(self, end: SessionEndManifest) -> SessionEndManifest:
+        """Persist match-end cutoff and observed durability without closing Audit."""
+        self._require_writer()
+        if type(end) is not SessionEndManifest:
+            raise TypeError("end must be SessionEndManifest")
+        if self.load_session_manifest(end.session_id, end.generation) is None:
+            raise ValueError("session has not begun")
+        key = (str(end.session_id), end.generation)
+        request = {
+            "audit_cutoff_runtime_sequence": end.audit_cutoff_runtime_sequence,
+            "is_complete": end.is_complete, "capture_gaps": end.capture_gaps,
+            "incomplete_live_observation": end.incomplete_live_observation,
+        }
+        prior = self._connection.execute(
+            "SELECT end_json FROM session_ends WHERE session_id=? AND generation=?", key,
+        ).fetchone()
+        if prior is not None:
+            if _parse_canonical_json(prior[0]).get("_request") != json.loads(_canonical_text(request)):
+                raise sqlite3.IntegrityError("conflicting immutable session end")
+            return self.load_session_end(end.session_id, end.generation)
+        state = self.operational_state(end.session_id, end.generation)
+        if end.audit_cutoff_runtime_sequence > state.last_committed_runtime_sequence:
+            raise ValueError("audit cutoff exceeds durable contiguous watermark")
+        incomplete = end.incomplete_live_observation or bool(end.capture_gaps)
+        clean = (state.submission_history_verified and state.critical_backlog_count == 0
+                 and state.last_enqueued_runtime_sequence == state.last_committed_runtime_sequence
+                 and end.audit_cutoff_runtime_sequence == state.last_committed_runtime_sequence)
+        persisted = replace(
+            end, is_complete=end.is_complete and not incomplete and clean,
+            incomplete_live_observation=incomplete,
+            final_enqueued_runtime_sequence=state.last_enqueued_runtime_sequence,
+            final_committed_runtime_sequence=state.last_committed_runtime_sequence,
+            critical_backlog_count=state.critical_backlog_count,
+            submission_history_verified=state.submission_history_verified,
+            clean_shutdown_verified=clean,
+        )
+        data = _canonical_text({**{field.name: (str(getattr(persisted, field.name))
+                                   if field.name == "session_id" else getattr(persisted, field.name))
+                                   for field in fields(SessionEndManifest)}, "_request": request})
+        connection = self._connection
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT end_json FROM session_ends WHERE session_id=? AND generation=?", key,
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != data:
+                    raise sqlite3.IntegrityError("conflicting immutable session end")
+            else:
+                connection.execute("INSERT INTO session_ends VALUES (?,?,?,?)",
+                                   (*key, 1, data))
+            connection.execute("COMMIT")
+        except BaseException:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
+        return persisted
+
+    def load_session_end(self, session_id: SessionId,
+                         generation: int) -> SessionEndManifest | None:
+        self._require_open()
+        row = self._connection.execute(
+            "SELECT schema_version,end_json FROM session_ends WHERE session_id=? AND generation=?",
+            (str(session_id), generation),
+        ).fetchone()
+        if row is None:
+            return None
+        if row[0] != 1:
+            raise ValueError("unsupported session end schema")
+        body = _parse_canonical_json(row[1])
+        body.pop("_request", None)
+        if body["session_id"] != str(session_id) or body["generation"] != generation:
+            raise sqlite3.IntegrityError("session end identity mismatch")
+        body["session_id"] = session_id
+        body["capture_gaps"] = tuple(body["capture_gaps"])
+        return SessionEndManifest(**body)
+
+    def session_shutdown_verified(self, session_id: SessionId, generation: int) -> bool:
+        """Stored shutdown evidence is stale after any post-End Audit append."""
+        end = self.load_session_end(session_id, generation)
+        if end is None or not end.clean_shutdown_verified or not end.submission_history_verified:
+            return False
+        if self._connection.execute(
+            "SELECT 1 FROM session_end_invalidations WHERE session_id=? AND generation=?",
+            (str(session_id), generation),
+        ).fetchone() is not None:
+            return False
+        state = self.operational_state(session_id, generation)
+        return (state.last_committed_runtime_sequence == end.audit_cutoff_runtime_sequence
+                and state.last_enqueued_runtime_sequence == end.final_enqueued_runtime_sequence
+                and state.critical_backlog_count == 0)
+
     def append(self, batch: Sequence[AuditRecord]) -> AppendReceipt:
         self._require_writer()
         if not batch or len(batch) > self.profile.max_batch_records:
@@ -342,6 +601,7 @@ class SQLiteAuditStore:
         for record in batch:
             if not record.verify_checksum():
                 raise sqlite3.IntegrityError(f"checksum mismatch for record {record.record_id}")
+        self._record_post_end_submission(batch)
         key = (str(first.session_id), first.generation)
         submitted = self._submitted.setdefault(key, {})
         pending_values: dict[UUID, tuple[object, ...]] = {}
@@ -373,6 +633,25 @@ class SQLiteAuditStore:
                     raise
                 self._wait(self.profile.busy_backoff_ms * attempt)
         raise AssertionError("unreachable SQLite retry state")
+
+    def _record_post_end_submission(self, batch: Sequence[AuditRecord]) -> None:
+        first = batch[0]
+        key = (str(first.session_id), first.generation)
+        row = self._connection.execute(
+            "SELECT end_json FROM session_ends WHERE session_id=? AND generation=?", key,
+        ).fetchone()
+        if row is None:
+            return
+        cutoff = _parse_canonical_json(row[0])["audit_cutoff_runtime_sequence"]
+        later = [record.runtime_sequence for record in batch
+                 if record.runtime_sequence > cutoff]
+        if later:
+            # Committed separately: an Audit batch failure still leaves verifiable
+            # evidence that the prior clean-shutdown observation became stale.
+            self._connection.execute(
+                "INSERT OR IGNORE INTO session_end_invalidations VALUES (?,?,?)",
+                (*key, min(later)),
+            )
 
     def _append_transaction(self, batch: Sequence[AuditRecord]) -> tuple[int, int]:
         connection = self._connection
@@ -474,7 +753,99 @@ class SQLiteAuditStore:
             "SELECT result_json FROM processed_commands WHERE session_id=? "
             "AND generation=? AND command_id=?", (str(session_id), generation, command_id),
         ).fetchone()
-        return None if row is None else _parse_canonical_json(row[0])
+        if row is None:
+            return None
+        cached = _parse_canonical_json(row[0])
+        if not isinstance(cached, dict) or set(cached) != {"completion_record_id", "result"}:
+            raise sqlite3.IntegrityError("invalid derived command cache")
+        result = self._verified_command_completion(
+            session_id, generation, command_id, UUID(cached["completion_record_id"]))
+        if result != cached["result"]:
+            raise sqlite3.IntegrityError("derived command result differs from Audit")
+        return result
+
+    def _verified_command_completion(self, session_id: SessionId, generation: int,
+                                     command_id: str, completion_record_id: UUID) -> object:
+        """Audit alone supplies command intent, all generated rows, and result."""
+        from cr_elixir_tracker.persistence.codec import build_default_codec
+
+        rows = self._connection.execute(
+            "SELECT * FROM audit_records WHERE session_id=? AND generation=? "
+            "AND source_command_id=? ORDER BY runtime_sequence",
+            (str(session_id), generation, command_id),
+        ).fetchall()
+        records = [_row_to_record(row) for row in rows]
+        codec = build_default_codec()
+        intents = [record for record in records if record.record_type == "CommandIntentFact"]
+        completions = [record for record in records if record.record_type == "CommandCompletedFact"]
+        if len(intents) != 1 or len(completions) != 1 or completions[0].record_id != completion_record_id:
+            raise sqlite3.IntegrityError("command intent/completion Audit provenance mismatch")
+        intent = codec.decode(intents[0].record_type, intents[0].payload_schema_version,
+                              intents[0].payload)
+        completion = codec.decode(completions[0].record_type,
+                                  completions[0].payload_schema_version,
+                                  completions[0].payload)
+        if type(intent) is not CommandIntentFact or type(completion) is not CommandCompletedFact:
+            raise sqlite3.IntegrityError("invalid command marker type")
+        for record, fact in ((intents[0], intent), (completions[0], completion)):
+            if (fact.session_id != record.session_id or fact.generation != record.generation
+                    or fact.runtime_sequence != record.runtime_sequence
+                    or fact.occurred_monotonic_ns != record.occurred_monotonic_ns
+                    or fact.correlation_id != record.correlation_id
+                    or fact.command_id != record.source_command_id):
+                raise sqlite3.IntegrityError("command marker payload/envelope mismatch")
+        correlation = completion.correlation_id
+        if (intent.command_id != command_id or completion.command_id != command_id
+                or intent.correlation_id != correlation
+                or tuple(intent.expected_generated_record_ids) != tuple(completion.generated_record_ids)
+                or intents[0].runtime_sequence >= completions[0].runtime_sequence):
+            raise sqlite3.IntegrityError("command intent/completion mismatch")
+        generated = [record for record in records if record not in intents + completions]
+        actual_ids = {record.record_id for record in generated}
+        expected_ids = set(intent.expected_generated_record_ids)
+        if actual_ids != expected_ids or len(generated) != len(expected_ids):
+            raise sqlite3.IntegrityError("generated command Audit records missing or unexpected")
+        if tuple(record.record_id for record in generated) != intent.expected_generated_record_ids:
+            raise sqlite3.IntegrityError("generated command Audit record order mismatch")
+        if any(record.correlation_id != correlation for record in records) or any(
+            not intents[0].runtime_sequence < record.runtime_sequence < completions[0].runtime_sequence
+            for record in generated
+        ):
+            raise sqlite3.IntegrityError("command source/correlation/order mismatch")
+        return json.loads(_canonical_text(completion.result))
+
+    def record_command_result(self, session_id: SessionId, generation: int,
+                              command_id: str, completion_record_id: UUID) -> object:
+        """Cache a completed Audit command; completion ID excludes generated IDs."""
+        self._require_writer()
+        if type(command_id) is not str or not command_id:
+            raise ValueError("command_id must be non-empty")
+        if type(completion_record_id) is not UUID:
+            raise TypeError("completion_record_id must be UUID")
+        result = self._verified_command_completion(session_id, generation, command_id,
+                                                   completion_record_id)
+        cached = _canonical_text({"completion_record_id": str(completion_record_id),
+                                  "result": result})
+        key = (str(session_id), generation, command_id)
+        connection = self._connection
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT result_json FROM processed_commands WHERE session_id=? AND generation=? "
+                "AND command_id=?", key,
+            ).fetchone()
+            if existing is not None:
+                if existing[0] != cached:
+                    raise sqlite3.IntegrityError("conflicting immutable command result")
+            else:
+                connection.execute("INSERT INTO processed_commands VALUES (?,?,?,?,?)",
+                                   (*key, 1, cached))
+            connection.execute("COMMIT")
+        except BaseException:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
+        return result
 
     def close(self) -> None:
         if self._closed:

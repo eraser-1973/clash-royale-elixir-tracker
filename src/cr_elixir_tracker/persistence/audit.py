@@ -5,14 +5,22 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+from hashlib import sha256
 from time import monotonic_ns
 from types import MappingProxyType
 from uuid import UUID, uuid4
 
 from cr_elixir_tracker.domain.ids import SessionId
+from cr_elixir_tracker.config.validation import (
+    validate_card_catalog, validate_game_rules, validate_time_sync_config,
+)
 
 
 AUDIT_SCHEMA_VERSION = 1
+REQUIRED_CONFIG_KINDS = frozenset((
+    "game_rules", "card_catalog", "vision", "confidence_policy", "time_sync",
+    "durability_profile",
+))
 
 
 def _snapshot_json(value: object) -> object:
@@ -48,6 +56,127 @@ def canonical_json_bytes(value: object) -> bytes:
         _plain_json(snapshot), ensure_ascii=False, sort_keys=True,
         separators=(",", ":"), allow_nan=False,
     ).encode("utf-8")
+
+
+def content_hash(value: object) -> str:
+    return sha256(canonical_json_bytes(value)).hexdigest()
+
+
+def _digest(value: object, name: str) -> None:
+    if type(value) is not str or len(value) != 64 or any(
+        character not in "0123456789abcdef" for character in value
+    ):
+        raise ValueError(f"{name} must be lowercase SHA-256 hex")
+
+
+@dataclass(frozen=True, slots=True)
+class FrozenConfigBundle:
+    schema_version: int
+    canonical_bodies: Mapping[str, Mapping[str, object]]
+    content_hashes: Mapping[str, str]
+    resource_manifest: Mapping[str, object]
+    resource_manifest_hash: str
+
+    def __post_init__(self) -> None:
+        if type(self.schema_version) is not int or self.schema_version != 1:
+            raise ValueError("unsupported frozen bundle schema version")
+        bodies = _snapshot_json(self.canonical_bodies)
+        hashes = _snapshot_json(self.content_hashes)
+        resources = _snapshot_json(self.resource_manifest)
+        if not isinstance(bodies, Mapping) or not isinstance(hashes, Mapping):
+            raise TypeError("frozen config bodies and hashes must be mappings")
+        if not isinstance(resources, Mapping):
+            raise TypeError("resource manifest must be a mapping")
+        if not REQUIRED_CONFIG_KINDS <= bodies.keys() or bodies.keys() != hashes.keys():
+            raise ValueError("frozen config kinds or hashes are missing")
+        for name, body in bodies.items():
+            if (not isinstance(body, Mapping) or type(body.get("schema_version")) is not int
+                    or body.get("schema_version") != 1):
+                raise ValueError(f"{name} must have supported schema_version")
+            if type(body.get("config_version")) is not str or not body["config_version"]:
+                raise ValueError(f"{name} must have config_version")
+            _digest(hashes[name], f"{name} hash")
+            if content_hash(body) != hashes[name]:
+                raise ValueError(f"{name} hash/body mismatch")
+            _reject_absolute_paths(body)
+        if (type(resources.get("schema_version")) is not int
+                or resources.get("schema_version") != 1
+                or type(resources.get("config_version")) is not str
+                or not resources.get("config_version")):
+            raise ValueError("resource manifest needs schema and config versions")
+        _reject_absolute_paths(resources)
+        _digest(self.resource_manifest_hash, "resource manifest hash")
+        if content_hash(resources) != self.resource_manifest_hash:
+            raise ValueError("resource manifest hash/body mismatch")
+        if bodies["vision"].get("resource_manifest_ref") != "sha256:" + self.resource_manifest_hash:
+            raise ValueError("vision resource manifest ref mismatch")
+        validate_game_rules(_plain_json(bodies["game_rules"]))
+        validate_card_catalog(_plain_json(bodies["card_catalog"]))
+        validate_time_sync_config(_plain_json(bodies["time_sync"]))
+        object.__setattr__(self, "canonical_bodies", bodies)
+        object.__setattr__(self, "content_hashes", hashes)
+        object.__setattr__(self, "resource_manifest", resources)
+
+
+def _reject_absolute_paths(value: object) -> None:
+    if isinstance(value, Mapping):
+        for child in value.values():
+            _reject_absolute_paths(child)
+    elif type(value) in (tuple, list):
+        for child in value:
+            _reject_absolute_paths(child)
+    elif type(value) is str:
+        if value.startswith(("/", "\\")) or (len(value) > 1 and value[1] == ":"):
+            raise ValueError("frozen config cannot contain an absolute development path")
+
+
+@dataclass(frozen=True, slots=True)
+class SessionManifest:
+    session_id: SessionId
+    generation: int
+    frozen_config_bundle: FrozenConfigBundle
+    durability_profile: object
+
+    def __post_init__(self) -> None:
+        if type(self.session_id) is not SessionId:
+            raise TypeError("session_id must be SessionId")
+        _positive_integer(self.generation, "generation")
+        if type(self.frozen_config_bundle) is not FrozenConfigBundle:
+            raise TypeError("frozen_config_bundle must be FrozenConfigBundle")
+
+    @property
+    def config_hashes(self) -> Mapping[str, str]:
+        return self.frozen_config_bundle.content_hashes
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEndManifest:
+    session_id: SessionId
+    generation: int
+    audit_cutoff_runtime_sequence: int
+    is_complete: bool
+    capture_gaps: tuple[str, ...]
+    incomplete_live_observation: bool
+    final_enqueued_runtime_sequence: int = 0
+    final_committed_runtime_sequence: int = 0
+    critical_backlog_count: int = 0
+    submission_history_verified: bool = False
+    clean_shutdown_verified: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.session_id) is not SessionId:
+            raise TypeError("session_id must be SessionId")
+        _positive_integer(self.generation, "generation")
+        _nonnegative_integer(self.audit_cutoff_runtime_sequence, "audit cutoff")
+        if type(self.is_complete) is not bool or type(self.incomplete_live_observation) is not bool:
+            raise TypeError("session end completeness must be boolean")
+        if type(self.capture_gaps) is not tuple or any(
+            type(gap) is not str or not gap for gap in self.capture_gaps
+        ):
+            raise ValueError("capture_gaps must be a tuple of non-empty strings")
+        for name in ("final_enqueued_runtime_sequence", "final_committed_runtime_sequence",
+                     "critical_backlog_count"):
+            _nonnegative_integer(getattr(self, name), name)
 
 
 def _positive_integer(value: object, name: str) -> None:

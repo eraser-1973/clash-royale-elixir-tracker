@@ -42,6 +42,66 @@ def _refs(refs: object) -> Mapping[str, str]:
     return MappingProxyType(copied)
 
 
+def _json_snapshot(value: object) -> object:
+    if isinstance(value, Mapping):
+        if any(type(key) is not str for key in value):
+            raise TypeError("command result keys must be strings")
+        return MappingProxyType({key: _json_snapshot(item) for key, item in value.items()})
+    if type(value) in (tuple, list):
+        return tuple(_json_snapshot(item) for item in value)
+    if value is None or type(value) in (bool, int, str):
+        return value
+    raise TypeError("command result must contain strict JSON values")
+
+
+def _command_context(fact: object) -> None:
+    _context(fact)
+    _text(fact.command_id, "command_id")
+    if type(fact.correlation_id) is not UUID:
+        raise TypeError("correlation_id must be an exact UUID")
+    ids = fact.expected_generated_record_ids if isinstance(fact, CommandIntentFact) else fact.generated_record_ids
+    if type(ids) is not tuple or any(type(item) is not UUID for item in ids):
+        raise ValueError("generated record IDs must be a UUID tuple")
+    if len(set(ids)) != len(ids):
+        raise ValueError("duplicate generated record ID")
+
+
+@dataclass(frozen=True, slots=True)
+class CommandIntentFact:
+    """Audit authority for intended record IDs; absence of completion permits partial recovery."""
+
+    session_id: SessionId
+    generation: int
+    runtime_sequence: int
+    occurred_monotonic_ns: int
+    command_id: str
+    correlation_id: UUID
+    expected_generated_record_ids: tuple[UUID, ...]
+
+    def __post_init__(self) -> None:
+        _command_context(self)
+
+
+@dataclass(frozen=True, slots=True)
+class CommandCompletedFact:
+    """Audit authority for a command result; generated IDs exclude this marker."""
+
+    session_id: SessionId
+    generation: int
+    runtime_sequence: int
+    occurred_monotonic_ns: int
+    command_id: str
+    correlation_id: UUID
+    generated_record_ids: tuple[UUID, ...]
+    result: Mapping[str, object]
+
+    def __post_init__(self) -> None:
+        _command_context(self)
+        if not isinstance(self.result, Mapping):
+            raise TypeError("command result must be a mapping")
+        object.__setattr__(self, "result", _json_snapshot(self.result))
+
+
 @dataclass(frozen=True, slots=True)
 class SessionStartedFact:
     session_id: SessionId

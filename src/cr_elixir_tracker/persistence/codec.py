@@ -8,7 +8,7 @@ from uuid import UUID
 
 from cr_elixir_tracker.application.session_facts import (
     CaptureGapEndedFact, CaptureGapStartedFact, SessionEndedFact,
-    SessionStartedFact, WorkerFaultFact,
+    SessionStartedFact, WorkerFaultFact, CommandIntentFact, CommandCompletedFact,
 )
 from cr_elixir_tracker.domain.clock_facts import (
     ClockModelState, OcrObservationFact, TimeSyncDecisionFact,
@@ -151,6 +151,30 @@ def _string_tuple_decode(value: object) -> tuple[str, ...]:
     if type(value) not in (tuple, list):
         raise TypeError("expected an array of strings")
     return tuple(_text(item) for item in value)
+
+
+def _uuid_tuple_encode(value: object) -> list[str]:
+    if type(value) is not tuple:
+        raise TypeError("expected UUID tuple")
+    return [_uuid_encode(item) for item in value]
+
+
+def _uuid_tuple_decode(value: object) -> tuple[UUID, ...]:
+    if type(value) not in (list, tuple):
+        raise TypeError("expected UUID array")
+    return tuple(_uuid_decode(item) for item in value)
+
+
+def _command_result_encode(value: object) -> dict[str, object]:
+    if not isinstance(value, Mapping):
+        raise TypeError("command result must be a JSON object")
+    return _plain(_freeze(value))
+
+
+def _command_result_decode(value: object) -> Mapping[str, object]:
+    if not isinstance(value, Mapping):
+        raise TypeError("command result must be a JSON object")
+    return _freeze(value)
 
 
 def _clock_encode(value: object) -> dict[str, object]:
@@ -403,5 +427,14 @@ def build_default_codec() -> AuditCodec:
         _field("fault_id", _uuid_encode, _uuid_decode), _field("component", _text),
         _field("reason_code", _text), _field("recoverable", _boolean),
         _field("diagnostic_ref", _optional(_text)),
+    ))
+    codec.register(CommandIntentFact, _LIFECYCLE + (
+        _field("command_id", _text), _field("correlation_id", _uuid_encode, _uuid_decode),
+        _field("expected_generated_record_ids", _uuid_tuple_encode, _uuid_tuple_decode),
+    ))
+    codec.register(CommandCompletedFact, _LIFECYCLE + (
+        _field("command_id", _text), _field("correlation_id", _uuid_encode, _uuid_decode),
+        _field("generated_record_ids", _uuid_tuple_encode, _uuid_tuple_decode),
+        _field("result", _command_result_encode, _command_result_decode),
     ))
     return codec
