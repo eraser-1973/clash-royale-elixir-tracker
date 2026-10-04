@@ -9,6 +9,7 @@ from uuid import UUID
 from cr_elixir_tracker.application.session_facts import (
     CaptureGapEndedFact, CaptureGapStartedFact, SessionEndedFact,
     SessionStartedFact, WorkerFaultFact, CommandIntentFact, CommandCompletedFact,
+    ReplayCheckpointFact,
 )
 from cr_elixir_tracker.domain.clock_facts import (
     ClockModelState, OcrObservationFact, TimeSyncDecisionFact,
@@ -415,6 +416,12 @@ def build_default_codec() -> AuditCodec:
         _field("final_committed_runtime_sequence", _integer),
         _field("critical_backlog_count", _integer),
         _field("config_refs", _refs_encode, _refs_decode),
+    ))
+    codec.register(ReplayCheckpointFact, _LIFECYCLE + (
+        _field("projected_through_runtime_sequence", _integer),
+        _field("timeline_hash", _text), _field("clock_hash", _text),
+        _field("timeline_revision", _integer),
+        _field("checkpoint_schema_version", _integer),
     ))
     codec.register(CaptureGapStartedFact, _LIFECYCLE + (
         _field("gap_id", _uuid_encode, _uuid_decode),

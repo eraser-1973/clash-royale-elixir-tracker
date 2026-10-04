@@ -160,6 +160,36 @@ class SessionEndedFact:
 
 
 @dataclass(frozen=True, slots=True)
+class ReplayCheckpointFact:
+    """Optional comparison evidence for the causal prefix before this record."""
+
+    session_id: SessionId
+    generation: int
+    runtime_sequence: int
+    occurred_monotonic_ns: int
+    projected_through_runtime_sequence: int
+    timeline_hash: str
+    clock_hash: str
+    timeline_revision: int
+    checkpoint_schema_version: int = 1
+
+    def __post_init__(self) -> None:
+        _context(self)
+        _integer(self.projected_through_runtime_sequence, "projected_through_runtime_sequence")
+        _integer(self.timeline_revision, "timeline_revision")
+        if self.projected_through_runtime_sequence != self.runtime_sequence - 1:
+            raise ValueError("checkpoint must describe the preceding causal prefix")
+        if type(self.checkpoint_schema_version) is not int or self.checkpoint_schema_version != 1:
+            raise ValueError("unsupported checkpoint schema version")
+        for name in ("timeline_hash", "clock_hash"):
+            digest = getattr(self, name)
+            if type(digest) is not str or len(digest) != 64 or any(
+                character not in "0123456789abcdef" for character in digest
+            ):
+                raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+
+
+@dataclass(frozen=True, slots=True)
 class CaptureGapStartedFact:
     session_id: SessionId
     generation: int
