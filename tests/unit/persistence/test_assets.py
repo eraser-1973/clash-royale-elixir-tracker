@@ -41,6 +41,15 @@ def test_existing_corrupt_asset_is_never_reused_or_overwritten(tmp_path):
     assert asset.read_bytes() == b"bad"
 
 
+def test_verified_read_reports_missing_published_asset(tmp_path):
+    store = AssetStore(tmp_path / "assets")
+    ref = store.put(b"abc", "application/octet-stream")
+    (tmp_path / "assets" / ref.relative_path).unlink()
+
+    with pytest.raises(FileNotFoundError):
+        store.read_verified(ref)
+
+
 def test_verified_read_rejects_incorrect_length_and_inconsistent_reference(tmp_path):
     store = AssetStore(tmp_path / "assets")
     ref = store.put(b"abc", "application/octet-stream")
