@@ -25,6 +25,7 @@ from cr_elixir_tracker.persistence.audit import (
 from cr_elixir_tracker.persistence.codec import build_default_codec
 from cr_elixir_tracker.persistence.sqlite_store import DurabilityProfile, SQLiteAuditStore
 from cr_elixir_tracker.replay.audit_replay import AuditReplay, ReplayRunSpec, ReplayIntegrityError
+import cr_elixir_tracker.replay.audit_replay as replay_module
 from cr_elixir_tracker.application.session_facts import ReplayCheckpointFact
 
 
@@ -234,3 +235,58 @@ def test_clock_state_change_requires_next_revision(tmp_path):
                            for sequence, fact in enumerate((*facts[:3], unchanged_revision), 1)))
     with pytest.raises(ReplayIntegrityError, match="CLOCK_REVISION_MISMATCH"):
         _replay(path)
+
+
+def test_large_timeline_prefix_uses_bounded_projection_calls(populated_store, monkeypatch):
+    path, manifest = populated_store
+    raw_template = _facts(manifest)[1]
+    with SQLiteAuditStore.open(path) as store:
+        store.append(tuple(
+            _row(replace(raw_template, runtime_sequence=sequence,
+                         detection_id=DetectionId(UUID(int=sequence))), manifest, sequence)
+            for sequence in range(5, 105)
+        ))
+    actual_project = replay_module.project_timeline
+    calls = []
+
+    def counted_project(*args, **kwargs):
+        calls.append(kwargs["cutoff_runtime_sequence"] if "cutoff_runtime_sequence" in kwargs
+                     else args[1])
+        return actual_project(*args, **kwargs)
+
+    monkeypatch.setattr(replay_module, "project_timeline", counted_project)
+    result = _replay(path, 104)
+    assert len(result.decoded_records) == 104
+    assert result.timeline.view.revision == 2
+    assert calls == [3, 104]
+
+
+def test_two_clock_changes_preserve_intervening_event_revision(populated_store):
+    path, manifest = populated_store
+    _, raw_template, decision_template, first_sync = _facts(manifest)
+    later_raw = replace(raw_template, runtime_sequence=5,
+                        detection_id=DetectionId(UUID(int=50)),
+                        estimated_play_monotonic_ns=5_000_000_000,
+                        emitted_monotonic_ns=5_000_000_000, clock_revision=1)
+    later_decision = replace(decision_template, runtime_sequence=6,
+                             decision_id=DecisionId(UUID(int=60)),
+                             detection_id=later_raw.detection_id,
+                             event_id=EventId(UUID(int=61)),
+                             decided_at_monotonic_ns=5_000_000_000)
+    second_clock = first_sync.resulting_clock_state.append_continuous_segment(
+        4_000_000_000, 3, 1)
+    second_sync = replace(first_sync, decision_id=ClockDecisionId(UUID(int=70)),
+                          observation_id=ClockObservationId(UUID(int=71)),
+                          previous_clock_revision=1, resulting_clock_revision=2,
+                          resulting_clock_state=second_clock)
+    with SQLiteAuditStore.open(path) as store:
+        store.append(tuple(_row(fact, manifest, sequence)
+                           for sequence, fact in enumerate(
+                               (later_raw, later_decision, second_sync), 5)))
+    with SQLiteAuditStore.open_readonly(path) as store:
+        result = AuditReplay(store).rebuild(ReplayRunSpec(SESSION, 1, 7, 6_000_000_000))
+    assert result.clock_revision == 2
+    assert result.timeline.view.revision == 4
+    assert [event.effective_match_time_ns for event in result.timeline.view.effective_events] == [
+        3_000_000_000, 8_000_000_000,
+    ]

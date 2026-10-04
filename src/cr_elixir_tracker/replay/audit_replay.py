@@ -151,23 +151,35 @@ class AuditReplay:
                 if fact.resulting_clock_revision != expected_revision:
                     _fail("CLOCK_REVISION_MISMATCH", "clock revision does not match state change",
                           expected_sequence)
+                if fact.resulting_clock_state != clock_state:
+                    # Preserve all intervening event transitions under the old Clock.
+                    # The next checkpoint, Clock change, or final fold applies the new one.
+                    projection = project_timeline(
+                        timeline_facts, expected_sequence - 1, clock_model=clock_state,
+                        previous_projection=projection,
+                    )
                 clock_state = fact.resulting_clock_state
                 clock_revision = fact.resulting_clock_revision
             elif isinstance(fact, TimelineFact):
                 timeline_facts.append(fact)
-            assert clock_state is not None
-            projection = project_timeline(
-                timeline_facts, expected_sequence, clock_model=clock_state,
-                previous_projection=projection,
-            )
             if type(fact) is ReplayCheckpointFact:
+                assert clock_state is not None
+                projection = project_timeline(
+                    timeline_facts, expected_sequence, clock_model=clock_state,
+                    previous_projection=projection,
+                )
                 if fact.timeline_hash != projection.view.timeline_hash:
                     _fail("TIMELINE_HASH_MISMATCH", "checkpoint timeline hash differs", expected_sequence)
                 if fact.timeline_revision != projection.view.revision:
                     _fail("TIMELINE_REVISION_MISMATCH", "checkpoint revision differs", expected_sequence)
                 if fact.clock_hash != canonical_clock_hash(clock_state):
                     _fail("CLOCK_HASH_MISMATCH", "checkpoint Clock hash differs", expected_sequence)
-        assert projection is not None and clock_state is not None and clock_revision is not None
+        assert clock_state is not None and clock_revision is not None
+        if projection is None or projection.cutoff_runtime_sequence != spec.cutoff_runtime_sequence:
+            projection = project_timeline(
+                timeline_facts, spec.cutoff_runtime_sequence, clock_model=clock_state,
+                previous_projection=projection,
+            )
         try:
             query_match_time_ns = clock_state.project(spec.query_monotonic_ns)
             elixir = calculate_elixir(projection.view, rules, cards, query_match_time_ns)
