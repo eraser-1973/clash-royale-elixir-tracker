@@ -85,6 +85,10 @@ class OperationalState:
     submission_history_verified: bool
 
 
+class IncompleteCommandError(RuntimeError):
+    """Audit contains scoped command evidence but no verified completed result."""
+
+
 def _lock_file(handle) -> None:
     handle.seek(0)
     if os.name == "nt":
@@ -471,6 +475,8 @@ class SQLiteAuditStore:
         if row[0] != 1:
             raise ValueError("unsupported session manifest schema")
         document = _parse_canonical_json(row[1])
+        if type(document.get("schema_version")) is not int or document["schema_version"] != 1:
+            raise ValueError("unsupported session manifest schema")
         if document["session_id"] != str(session_id) or document["generation"] != generation:
             raise sqlite3.IntegrityError("session manifest identity mismatch")
         hashes = document["config_hashes"]
@@ -501,8 +507,19 @@ class SQLiteAuditStore:
         self._require_writer()
         if type(end) is not SessionEndManifest:
             raise TypeError("end must be SessionEndManifest")
-        if self.load_session_manifest(end.session_id, end.generation) is None:
+        manifest = self.load_session_manifest(end.session_id, end.generation)
+        if manifest is None:
             raise ValueError("session has not begun")
+        bundle = manifest.frozen_config_bundle
+        bundle_ref = content_hash({
+            "schema_version": bundle.schema_version,
+            "content_hashes": bundle.content_hashes,
+            "resource_manifest_hash": bundle.resource_manifest_hash,
+        })
+        if (end.durability_profile_name not in (None, manifest.durability_profile.name)
+                or end.config_hashes is not None and end.config_hashes != manifest.config_hashes
+                or end.frozen_config_bundle_ref not in (None, bundle_ref)):
+            raise ValueError("Session End profile or config refs mismatch frozen session")
         key = (str(end.session_id), end.generation)
         request = {
             "audit_cutoff_runtime_sequence": end.audit_cutoff_runtime_sequence,
@@ -531,10 +548,14 @@ class SQLiteAuditStore:
             critical_backlog_count=state.critical_backlog_count,
             submission_history_verified=state.submission_history_verified,
             clean_shutdown_verified=clean,
+            durability_profile_name=manifest.durability_profile.name,
+            config_hashes=manifest.config_hashes,
+            frozen_config_bundle_ref=bundle_ref,
         )
         data = _canonical_text({**{field.name: (str(getattr(persisted, field.name))
                                    if field.name == "session_id" else getattr(persisted, field.name))
-                                   for field in fields(SessionEndManifest)}, "_request": request})
+                                   for field in fields(SessionEndManifest)}, "_request": request,
+                                "schema_version": 1})
         connection = self._connection
         try:
             connection.execute("BEGIN IMMEDIATE")
@@ -566,12 +587,29 @@ class SQLiteAuditStore:
         if row[0] != 1:
             raise ValueError("unsupported session end schema")
         body = _parse_canonical_json(row[1])
+        if type(body.get("schema_version")) is not int or body["schema_version"] != 1:
+            raise ValueError("unsupported session end schema")
+        body.pop("schema_version")
         body.pop("_request", None)
         if body["session_id"] != str(session_id) or body["generation"] != generation:
             raise sqlite3.IntegrityError("session end identity mismatch")
         body["session_id"] = session_id
         body["capture_gaps"] = tuple(body["capture_gaps"])
-        return SessionEndManifest(**body)
+        end = SessionEndManifest(**body)
+        manifest = self.load_session_manifest(session_id, generation)
+        if manifest is None:
+            raise sqlite3.IntegrityError("End references missing Session manifest")
+        bundle = manifest.frozen_config_bundle
+        bundle_ref = content_hash({
+            "schema_version": bundle.schema_version,
+            "content_hashes": bundle.content_hashes,
+            "resource_manifest_hash": bundle.resource_manifest_hash,
+        })
+        if (end.durability_profile_name != manifest.durability_profile.name
+                or end.config_hashes != manifest.config_hashes
+                or end.frozen_config_bundle_ref != bundle_ref):
+            raise sqlite3.IntegrityError("End profile or config refs mismatch frozen Session")
+        return end
 
     def session_shutdown_verified(self, session_id: SessionId, generation: int) -> bool:
         """Stored shutdown evidence is stale after any post-End Audit append."""
@@ -642,7 +680,10 @@ class SQLiteAuditStore:
         ).fetchone()
         if row is None:
             return
-        cutoff = _parse_canonical_json(row[0])["audit_cutoff_runtime_sequence"]
+        end_document = _parse_canonical_json(row[0])
+        if type(end_document.get("schema_version")) is not int or end_document["schema_version"] != 1:
+            raise ValueError("unsupported session end schema")
+        cutoff = end_document["audit_cutoff_runtime_sequence"]
         later = [record.runtime_sequence for record in batch
                  if record.runtime_sequence > cutoff]
         if later:
@@ -748,14 +789,32 @@ class SQLiteAuditStore:
 
     def get_command_result(self, session_id: SessionId, generation: int,
                            command_id: str) -> object | None:
+        """Return Audit-backed result; None means no evidence, incomplete raises."""
         self._require_open()
         row = self._connection.execute(
-            "SELECT result_json FROM processed_commands WHERE session_id=? "
+            "SELECT schema_version,result_json FROM processed_commands WHERE session_id=? "
             "AND generation=? AND command_id=?", (str(session_id), generation, command_id),
         ).fetchone()
         if row is None:
-            return None
-        cached = _parse_canonical_json(row[0])
+            markers = self._connection.execute(
+                "SELECT * FROM audit_records WHERE session_id=? "
+                "AND generation=? AND source_command_id=? ORDER BY runtime_sequence",
+                (str(session_id), generation, command_id),
+            ).fetchall()
+            if not markers:
+                return None
+            records = [_row_to_record(marker) for marker in markers]
+            completions = [record for record in records
+                           if record.record_type == "CommandCompletedFact"]
+            if len(completions) == 1:
+                return self._verified_command_completion(
+                    session_id, generation, command_id, completions[0].record_id)
+            if len(completions) > 1:
+                raise sqlite3.IntegrityError("multiple command completion Audit records")
+            raise IncompleteCommandError(f"command {command_id} is incomplete in Audit")
+        if row[0] != 1:
+            raise ValueError(f"unsupported processed-command schema version: {row[0]}")
+        cached = _parse_canonical_json(row[1])
         if not isinstance(cached, dict) or set(cached) != {"completion_record_id", "result"}:
             raise sqlite3.IntegrityError("invalid derived command cache")
         result = self._verified_command_completion(
@@ -831,11 +890,13 @@ class SQLiteAuditStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
-                "SELECT result_json FROM processed_commands WHERE session_id=? AND generation=? "
+                "SELECT schema_version,result_json FROM processed_commands WHERE session_id=? AND generation=? "
                 "AND command_id=?", key,
             ).fetchone()
             if existing is not None:
-                if existing[0] != cached:
+                if existing[0] != 1:
+                    raise ValueError(f"unsupported processed-command schema version: {existing[0]}")
+                if existing[1] != cached:
                     raise sqlite3.IntegrityError("conflicting immutable command result")
             else:
                 connection.execute("INSERT INTO processed_commands VALUES (?,?,?,?,?)",

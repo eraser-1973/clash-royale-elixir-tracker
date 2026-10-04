@@ -19,7 +19,7 @@ from cr_elixir_tracker.config.validation import (
 AUDIT_SCHEMA_VERSION = 1
 REQUIRED_CONFIG_KINDS = frozenset((
     "game_rules", "card_catalog", "vision", "confidence_policy", "time_sync",
-    "durability_profile",
+    "durability_profile", "target_metrics",
 ))
 
 
@@ -162,6 +162,9 @@ class SessionEndManifest:
     critical_backlog_count: int = 0
     submission_history_verified: bool = False
     clean_shutdown_verified: bool = False
+    durability_profile_name: str | None = None
+    config_hashes: Mapping[str, str] | None = None
+    frozen_config_bundle_ref: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.session_id) is not SessionId:
@@ -177,6 +180,17 @@ class SessionEndManifest:
         for name in ("final_enqueued_runtime_sequence", "final_committed_runtime_sequence",
                      "critical_backlog_count"):
             _nonnegative_integer(getattr(self, name), name)
+        if self.durability_profile_name is not None:
+            _text(self.durability_profile_name, "durability_profile_name")
+        if self.frozen_config_bundle_ref is not None:
+            _digest(self.frozen_config_bundle_ref, "frozen config bundle ref")
+        if self.config_hashes is not None:
+            if not isinstance(self.config_hashes, Mapping):
+                raise TypeError("config_hashes must be a mapping")
+            for kind, digest in self.config_hashes.items():
+                _text(kind, "config kind")
+                _digest(digest, f"{kind} config hash")
+            object.__setattr__(self, "config_hashes", MappingProxyType(dict(self.config_hashes)))
 
 
 def _positive_integer(value: object, name: str) -> None:

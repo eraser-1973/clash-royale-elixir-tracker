@@ -2,6 +2,8 @@
 
 from dataclasses import replace
 from hashlib import sha256
+import json
+from pathlib import Path
 import sqlite3
 from uuid import UUID
 
@@ -12,9 +14,11 @@ from cr_elixir_tracker.domain.ids import SessionId
 from cr_elixir_tracker.application.session_facts import CommandIntentFact, CommandCompletedFact
 from cr_elixir_tracker.persistence.audit import (
     AuditRecord, FrozenConfigBundle, SessionManifest, SessionEndManifest,
-    canonical_json_bytes,
+    canonical_json_bytes, content_hash,
 )
-from cr_elixir_tracker.persistence.sqlite_store import DurabilityProfile, SQLiteAuditStore
+from cr_elixir_tracker.persistence.sqlite_store import (
+    DurabilityProfile, IncompleteCommandError, SQLiteAuditStore,
+)
 from cr_elixir_tracker.persistence.codec import build_default_codec
 
 
@@ -30,7 +34,7 @@ def _body(path):
 
 
 def _manifest(profile=DurabilityProfile()):
-    root = __import__("pathlib").Path(__file__).resolve().parents[3]
+    root = Path(__file__).resolve().parents[3]
     resources = {"schema_version": 1, "config_version": "resources-v1", "assets": []}
     resource_hash = sha256(canonical_json_bytes(resources)).hexdigest()
     bodies = {
@@ -41,6 +45,8 @@ def _manifest(profile=DurabilityProfile()):
                    "resource_manifest_ref": "sha256:" + resource_hash},
         "confidence_policy": {"schema_version": 1, "config_version": "confidence-v1",
                               "auto_accept_numerator": 9, "denominator": 10},
+        "target_metrics": {"schema_version": 1, "config_version": "targets-v1",
+                           "metric_set": "fixture"},
         "durability_profile": {"schema_version": 1, "config_version": profile.name,
                                "name": profile.name, "journal_mode": profile.journal_mode,
                                "synchronous": profile.synchronous,
@@ -111,6 +117,18 @@ def test_boolean_schema_version_cannot_masquerade_as_one():
         replace(manifest.frozen_config_bundle, schema_version=True)
 
 
+def test_target_metrics_body_is_required_in_frozen_bundle():
+    manifest = _manifest()
+    assert "target_metrics" in manifest.frozen_config_bundle.canonical_bodies
+    bodies = {key: value for key, value in manifest.frozen_config_bundle.canonical_bodies.items()
+              if key != "target_metrics"}
+    hashes = {key: value for key, value in manifest.config_hashes.items()
+              if key != "target_metrics"}
+    with pytest.raises(ValueError, match="frozen config kinds"):
+        FrozenConfigBundle(1, bodies, hashes, manifest.frozen_config_bundle.resource_manifest,
+                           manifest.frozen_config_bundle.resource_manifest_hash)
+
+
 def test_frozen_resource_manifest_rejects_absolute_asset_location():
     manifest = _manifest()
     resources = {"schema_version": 1, "config_version": "resources-v1",
@@ -145,6 +163,21 @@ def test_duplicate_session_is_immutable_and_config_tamper_is_detected(tmp_path):
             reader.load_session_manifest(SESSION, 1)
 
 
+def test_inner_manifest_schema_is_checked_even_when_table_version_is_valid(tmp_path):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(_manifest())
+    with sqlite3.connect(path) as connection:
+        document = json.loads(
+            connection.execute("SELECT manifest_json FROM sessions").fetchone()[0])
+        document["schema_version"] = 99
+        connection.execute("UPDATE sessions SET manifest_json=?",
+                           (canonical_json_bytes(document).decode("utf-8"),))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        with pytest.raises(ValueError, match="manifest schema"):
+            reader.load_session_manifest(SESSION, 1)
+
+
 def test_end_cutoff_and_shutdown_evidence_are_separate_and_post_end_append_is_allowed(tmp_path):
     path = tmp_path / "audit.db"
     with SQLiteAuditStore.open(path) as store:
@@ -161,6 +194,49 @@ def test_end_cutoff_and_shutdown_evidence_are_separate_and_post_end_append_is_al
     with SQLiteAuditStore.open_readonly(path) as reader:
         assert reader.load_session_end(SESSION, 1).audit_cutoff_runtime_sequence == 1
         assert not reader.session_shutdown_verified(SESSION, 1)
+
+
+def test_end_freezes_profile_name_and_bundle_refs_and_rejects_tamper(tmp_path):
+    path = tmp_path / "audit.db"
+    manifest = _manifest()
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(manifest)
+        store.append((_record(1),))
+        ended = store.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        expected_bundle_ref = content_hash({
+            "schema_version": 1, "content_hashes": manifest.config_hashes,
+            "resource_manifest_hash": manifest.frozen_config_bundle.resource_manifest_hash,
+        })
+        assert ended.durability_profile_name == manifest.durability_profile.name
+        assert ended.config_hashes == manifest.config_hashes
+        assert ended.frozen_config_bundle_ref == expected_bundle_ref
+        assert store.load_session_end(SESSION, 1) == ended
+    with sqlite3.connect(path) as connection:
+        row = connection.execute("SELECT end_json FROM session_ends").fetchone()[0]
+        document = json.loads(row)
+        document["durability_profile_name"] = "forged-profile"
+        connection.execute("UPDATE session_ends SET end_json=?",
+                           (canonical_json_bytes(document).decode("utf-8"),))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        with pytest.raises(sqlite3.IntegrityError, match="End.*profile|End.*config"):
+            reader.load_session_end(SESSION, 1)
+
+
+def test_inner_end_schema_is_checked_even_when_table_version_is_valid(tmp_path):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(_manifest())
+        store.append((_record(1),))
+        store.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+    with sqlite3.connect(path) as connection:
+        document = json.loads(
+            connection.execute("SELECT end_json FROM session_ends").fetchone()[0])
+        document["schema_version"] = 99
+        connection.execute("UPDATE session_ends SET end_json=?",
+                           (canonical_json_bytes(document).decode("utf-8"),))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        with pytest.raises(ValueError, match="session end schema"):
+            reader.load_session_end(SESSION, 1)
 
 
 def test_post_end_failed_submission_invalidates_shutdown_evidence_after_reopen(tmp_path):
@@ -234,6 +310,76 @@ def test_command_completion_cache_is_scoped_repeatable_and_backed_by_audit(tmp_p
         assert reader.get_command_result(SESSION, 1, "cmd-1") == {"status": "accepted", "revision": 4}
 
 
+def test_command_lookup_uses_audit_when_completion_cache_was_not_written(tmp_path):
+    path = tmp_path / "audit.db"
+    correlation = UUID(int=99)
+    generated_id = UUID(int=101)
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(_manifest())
+        intent = CommandIntentFact(SESSION, 1, 1, 10, "cmd-1", correlation, (generated_id,))
+        completed = CommandCompletedFact(SESSION, 1, 3, 30, "cmd-1", correlation,
+                                         (generated_id,), {"status": "accepted"})
+        store.append((_command_audit(intent, UUID(int=100)),
+                      AuditRecord.create("TestFact", SESSION, 1, 2, 20, {"value": 2}, {},
+                                         "cmd-1", correlation_id=correlation,
+                                         record_id=generated_id),
+                      _command_audit(completed, UUID(int=102))))
+        assert store._connection.execute("SELECT count(*) FROM processed_commands").fetchone()[0] == 0
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        assert reader.get_command_result(SESSION, 1, "cmd-1") == {"status": "accepted"}
+        assert reader.get_command_result(SESSION, 1, "never-seen") is None
+        assert reader._connection.execute("SELECT count(*) FROM processed_commands").fetchone()[0] == 0
+
+
+def test_command_lookup_distinguishes_incomplete_intent_from_absent(tmp_path):
+    with SQLiteAuditStore.open(tmp_path / "audit.db") as store:
+        store.begin_session(_manifest())
+        intent = CommandIntentFact(SESSION, 1, 1, 10, "partial", UUID(int=99),
+                                   (UUID(int=101),))
+        store.append((_command_audit(intent, UUID(int=100)),
+                      AuditRecord.create("TestFact", SESSION, 1, 2, 20, {"value": 2}, {},
+                                         "partial", correlation_id=UUID(int=99),
+                                         record_id=UUID(int=101))))
+        assert store.get_command_result(SESSION, 1, "never-seen") is None
+        with pytest.raises(IncompleteCommandError, match="incomplete"):
+            store.get_command_result(SESSION, 1, "partial")
+
+
+def test_incomplete_command_lookup_checks_audit_checksum_before_classifying(tmp_path):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(_manifest())
+        intent = CommandIntentFact(SESSION, 1, 1, 10, "partial", UUID(int=99),
+                                   (UUID(int=101),))
+        store.append((_command_audit(intent, UUID(int=100)),))
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE audit_records SET payload_json='{}' WHERE source_command_id='partial'")
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        with pytest.raises(sqlite3.IntegrityError, match="checksum"):
+            reader.get_command_result(SESSION, 1, "partial")
+
+
+def test_processed_command_unknown_schema_is_rejected(tmp_path):
+    path = tmp_path / "audit.db"
+    correlation = UUID(int=99)
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(_manifest())
+        intent = CommandIntentFact(SESSION, 1, 1, 10, "noop", correlation, ())
+        completion = CommandCompletedFact(SESSION, 1, 2, 20, "noop", correlation,
+                                          (), {"status": "no_change"})
+        store.append((_command_audit(intent, UUID(int=100)),
+                      _command_audit(completion, UUID(int=101))))
+        store.record_command_result(SESSION, 1, "noop", UUID(int=101))
+    with sqlite3.connect(path) as connection:
+        connection.execute("UPDATE processed_commands SET schema_version=99")
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        with pytest.raises(ValueError, match="processed-command schema"):
+            reader.get_command_result(SESSION, 1, "noop")
+    with SQLiteAuditStore.open(path) as store:
+        with pytest.raises(ValueError, match="processed-command schema"):
+            store.record_command_result(SESSION, 1, "noop", UUID(int=101))
+
+
 def test_incomplete_command_cannot_be_cached_as_completed(tmp_path):
     correlation = UUID(int=99)
     generated_id = UUID(int=101)
@@ -246,7 +392,8 @@ def test_incomplete_command_cannot_be_cached_as_completed(tmp_path):
                       _command_audit(completion, UUID(int=102))))
         with pytest.raises(sqlite3.IntegrityError, match="generated"):
             store.record_command_result(SESSION, 1, "cmd-1", UUID(int=102))
-        assert store.get_command_result(SESSION, 1, "cmd-1") is None
+        with pytest.raises(sqlite3.IntegrityError, match="generated"):
+            store.get_command_result(SESSION, 1, "cmd-1")
 
 
 def test_command_generated_record_order_must_match_intent(tmp_path):
