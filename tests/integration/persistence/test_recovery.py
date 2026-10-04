@@ -7,6 +7,7 @@ import sqlite3
 from uuid import UUID
 
 import yaml
+import pytest
 
 from cr_elixir_tracker.application.session_facts import (
     WorkerFaultFact, CommandIntentFact, CommandCompletedFact, SessionStartedFact,
@@ -25,13 +26,14 @@ from cr_elixir_tracker.persistence.sqlite_store import DurabilityProfile, SQLite
 
 
 SESSION = SessionId.parse("00000000-0000-4000-8000-000000000001")
+OTHER_SESSION = SessionId.parse("00000000-0000-4000-8000-000000000002")
 
 
-def _record(sequence: int) -> AuditRecord:
-    fact = WorkerFaultFact(SESSION, 1, sequence, sequence * 10,
+def _record(sequence: int, *, session=SESSION) -> AuditRecord:
+    fact = WorkerFaultFact(session, 1, sequence, sequence * 10,
                            UUID(int=100 + sequence), "capture", "test", True, None)
     encoded = build_default_codec().encode(fact)
-    return AuditRecord.create(encoded.record_type, SESSION, 1, sequence,
+    return AuditRecord.create(encoded.record_type, session, 1, sequence,
                               sequence * 10, encoded.data, {})
 
 
@@ -66,6 +68,31 @@ def _manifest(assets=()):
     hashes = {name: content_hash(value) for name, value in bodies.items()}
     return SessionManifest(SESSION, 1, FrozenConfigBundle(
         1, bodies, hashes, resources, resource_hash), profile)
+
+
+def _end_fact(sequence, *, session=SESSION, **overrides):
+    values = {
+        "session_id": session, "generation": 1, "runtime_sequence": sequence,
+        "occurred_monotonic_ns": sequence * 10,
+        "audit_cutoff_runtime_sequence": sequence, "is_complete": True,
+        "capture_gap_count": 0, "final_enqueued_runtime_sequence": sequence,
+        "final_committed_runtime_sequence": sequence, "critical_backlog_count": 0,
+        "config_refs": _manifest().config_hashes,
+    }
+    values.update(overrides)
+    fact = SessionEndedFact(**values)
+    encoded = build_default_codec().encode(fact)
+    return AuditRecord.create(encoded.record_type, session, 1, sequence,
+                              sequence * 10, encoded.data, values["config_refs"])
+
+
+def _end(writer, sequence, *, session=SESSION, gaps=()):
+    manifest = writer.load_session_manifest(session, 1)
+    writer.append((_end_fact(sequence, session=session,
+                             is_complete=not gaps, capture_gap_count=len(gaps),
+                             config_refs=manifest.config_hashes),))
+    return writer.end_session(SessionEndManifest(session, 1, sequence, not gaps, gaps,
+                                                 bool(gaps)))
 
 
 def test_recovery_reports_gap_and_unfinished_session_without_inventing_durability(tmp_path):
@@ -116,7 +143,7 @@ def test_recovery_detects_frozen_config_hash_and_end_linkage_damage(tmp_path):
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(manifest)
         writer.append((_record(1),))
-        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        _end(writer, 2)
     with sqlite3.connect(path) as connection:
         connection.execute("UPDATE config_snapshots SET canonical_json='{}' WHERE content_hash=?",
                            (manifest.config_hashes["game_rules"],))
@@ -141,7 +168,7 @@ def test_recovery_separates_optional_missing_asset_from_audit_integrity(tmp_path
                                          "media_type": reference.media_type,
                                          "role": "diagnostic"},)))
         writer.append((_record(1),))
-        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        _end(writer, 2)
     (assets.root / reference.relative_path).unlink()
     with SQLiteAuditStore.open_readonly(path) as reader:
         report = scan_store(reader, assets)
@@ -157,10 +184,10 @@ def test_recovery_requires_clean_evidence_and_post_end_append_invalidates_it(tmp
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
         writer.append((_record(1),))
-        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        _end(writer, 2)
         clean = scan_store(writer, AssetStore(tmp_path / "assets")).sessions[0]
         assert clean.audit_complete and clean.clean_shutdown_verified
-        writer.append((_record(2),))
+        writer.append((_record(3),))
         post_end = scan_store(writer, AssetStore(tmp_path / "assets")).sessions[0]
         assert post_end.audit_integrity_valid
         assert not post_end.audit_complete
@@ -179,7 +206,7 @@ def test_recovery_flags_capture_gap_and_incomplete_command_without_audit_corrupt
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
         writer.append((_record(1), marker))
-        writer.end_session(SessionEndManifest(SESSION, 1, 2, True, ("capture-lost",), False))
+        _end(writer, 3, gaps=("capture-lost",))
     with SQLiteAuditStore.open_readonly(path) as reader:
         session = scan_store(reader, AssetStore(tmp_path / "assets")).sessions[0]
     codes = {issue.code for issue in session.issues}
@@ -194,7 +221,7 @@ def test_recovery_rejects_forged_clean_watermark_with_valid_end_schema(tmp_path)
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
         writer.append((_record(1),))
-        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        _end(writer, 2)
     with sqlite3.connect(path) as connection:
         end = json.loads(connection.execute("SELECT end_json FROM session_ends").fetchone()[0])
         end["final_committed_runtime_sequence"] = 0
@@ -218,7 +245,7 @@ def test_recovery_validates_diagnostic_ref_through_asset_manifest_table(tmp_path
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
         writer.append((record,))
-        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        _end(writer, 2)
     with sqlite3.connect(path) as connection:
         connection.execute("INSERT INTO asset_manifests VALUES (?,?,?,?,?)",
                            (reference.sha256, 1, reference.relative_path,
@@ -304,12 +331,12 @@ def test_recovery_keeps_verified_older_cutoff_eligible_after_later_gap(tmp_path)
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
         writer.append((_record(1),))
-        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
-        writer.append((_record(3),))
+        _end(writer, 2)
+        writer.append((_record(4),))
     with SQLiteAuditStore.open_readonly(path) as reader:
         session = scan_store(reader, AssetStore(tmp_path / "assets")).sessions[0]
     assert "RUNTIME_SEQUENCE_GAP" in {issue.code for issue in session.issues}
-    assert session.last_contiguous_durable_sequence == 1
+    assert session.last_contiguous_durable_sequence == 2
     assert not session.audit_integrity_valid
     assert session.replay_eligible
 
@@ -327,3 +354,104 @@ def test_recovery_rejects_command_marker_without_matching_envelope_source(tmp_pa
         session = scan_store(reader, AssetStore(tmp_path / "assets")).sessions[0]
     assert "PAYLOAD_ENVELOPE_MISMATCH" in {issue.code for issue in session.issues}
     assert session.last_contiguous_durable_sequence == 0
+
+
+def test_recovery_requires_session_ended_fact_for_complete_and_eligible_report(tmp_path):
+    with SQLiteAuditStore.open(tmp_path / "audit.db") as writer:
+        writer.begin_session(_manifest())
+        writer.append((_record(1),))
+        writer.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+        session = scan_store(writer, AssetStore(tmp_path / "assets")).sessions[0]
+    assert "SESSION_END_AUDIT_MISMATCH" in {issue.code for issue in session.issues}
+    assert not session.audit_complete
+    assert not session.replay_eligible
+
+
+def test_recovery_rejects_duplicate_session_ended_facts(tmp_path):
+    with SQLiteAuditStore.open(tmp_path / "audit.db") as writer:
+        writer.begin_session(_manifest())
+        writer.append((_end_fact(1, audit_cutoff_runtime_sequence=2), _end_fact(2)))
+        writer.end_session(SessionEndManifest(SESSION, 1, 2, True, (), False))
+        session = scan_store(writer, AssetStore(tmp_path / "assets")).sessions[0]
+    assert "SESSION_END_AUDIT_MISMATCH" in {issue.code for issue in session.issues}
+    assert not session.audit_complete
+
+
+@pytest.mark.parametrize("override", [
+    {"audit_cutoff_runtime_sequence": 3},
+    {"is_complete": False},
+    {"capture_gap_count": 1},
+    {"final_enqueued_runtime_sequence": 3},
+    {"final_committed_runtime_sequence": 1},
+    {"critical_backlog_count": 1},
+    {"config_refs": {"forged": "sha256:" + "0" * 64}},
+])
+def test_recovery_compares_each_session_ended_fact_field_with_manifest(tmp_path, override):
+    with SQLiteAuditStore.open(tmp_path / "audit.db") as writer:
+        writer.begin_session(_manifest())
+        writer.append((_record(1), _end_fact(2, **override)))
+        writer.end_session(SessionEndManifest(SESSION, 1, 2, True, (), False))
+        session = scan_store(writer, AssetStore(tmp_path / "assets")).sessions[0]
+    assert "SESSION_END_AUDIT_MISMATCH" in {issue.code for issue in session.issues}
+    assert not session.replay_eligible
+
+
+@pytest.mark.parametrize("table,column,body,expected", [
+    ("sessions", "manifest_json", "[]", "FROZEN_CONFIG_INVALID"),
+    ("session_ends", "end_json", "null", "SESSION_END_INVALID"),
+])
+def test_recovery_classifies_nonobject_metadata_and_continues_other_session(
+        tmp_path, table, column, body, expected):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as writer:
+        writer.begin_session(_manifest())
+        writer.append((_record(1),))
+        _end(writer, 2)
+        writer.begin_session(replace(_manifest(), session_id=OTHER_SESSION))
+        writer.append((_record(1, session=OTHER_SESSION),))
+        _end(writer, 2, session=OTHER_SESSION)
+    with sqlite3.connect(path) as connection:
+        connection.execute(f"UPDATE {table} SET {column}=? WHERE session_id=?",
+                           (body, str(SESSION)))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        report = scan_store(reader, AssetStore(tmp_path / "assets"))
+    by_id = {session.session_id: session for session in report.sessions}
+    assert expected in {issue.code for issue in by_id[str(SESSION)].issues}
+    assert by_id[str(OTHER_SESSION)].audit_complete
+
+
+def test_recovery_rejects_unclean_end_committed_beyond_actual_durable_prefix(tmp_path):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as writer:
+        writer.begin_session(_manifest())
+        writer.append((_record(1), _end_fact(2, is_complete=False,
+                                            final_enqueued_runtime_sequence=4,
+                                            final_committed_runtime_sequence=4)))
+        writer.end_session(SessionEndManifest(SESSION, 1, 2, False, (), True))
+    with sqlite3.connect(path) as connection:
+        document = json.loads(connection.execute("SELECT end_json FROM session_ends").fetchone()[0])
+        document["final_enqueued_runtime_sequence"] = 4
+        document["final_committed_runtime_sequence"] = 4
+        document["clean_shutdown_verified"] = False
+        connection.execute("UPDATE session_ends SET end_json=?",
+                           (canonical_json_bytes(document).decode("utf-8"),))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        session = scan_store(reader, AssetStore(tmp_path / "assets")).sessions[0]
+    assert "END_WATERMARK_MISMATCH" in {issue.code for issue in session.issues}
+    assert not session.replay_eligible
+
+
+def test_recovery_classifies_wrong_shaped_nested_config_hashes(tmp_path):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as writer:
+        writer.begin_session(_manifest())
+        writer.append((_record(1),))
+        _end(writer, 2)
+    with sqlite3.connect(path) as connection:
+        document = json.loads(connection.execute("SELECT manifest_json FROM sessions").fetchone()[0])
+        document["config_hashes"] = []
+        connection.execute("UPDATE sessions SET manifest_json=?",
+                           (canonical_json_bytes(document).decode("utf-8"),))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        session = scan_store(reader, AssetStore(tmp_path / "assets")).sessions[0]
+    assert "FROZEN_CONFIG_INVALID" in {issue.code for issue in session.issues}

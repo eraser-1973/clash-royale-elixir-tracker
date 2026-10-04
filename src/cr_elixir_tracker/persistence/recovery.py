@@ -197,6 +197,8 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
             issues.append(_issue("SESSION_NOT_ENDED", "no persisted Session End", "session"))
 
         rows = store.read_raw_session(session_id, generation)
+        end_rows = [row for row in rows if row["record_type"] == "SessionEndedFact"]
+        valid_end_records: list[AuditRecord] = []
         for row in rows:
             sequence = row["runtime_sequence"]
             if sequence != expected:
@@ -206,13 +208,8 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
             record = _inspect_row(row, codec, issues)
             if record is not None and sequence == prefix + 1:
                 prefix = sequence
-            if record is not None and record.record_type == "SessionEndedFact" and end is not None:
-                if (record.payload["audit_cutoff_runtime_sequence"]
-                        != end.audit_cutoff_runtime_sequence
-                        or record.payload["capture_gap_count"] != len(end.capture_gaps)):
-                    issues.append(_issue("SESSION_END_AUDIT_MISMATCH",
-                                         "SessionEndedFact cutoff or capture gaps disagree with End manifest",
-                                         "session", sequence=sequence, critical=True))
+            if record is not None and record.record_type == "SessionEndedFact":
+                valid_end_records.append(record)
             if record is not None and record.payload.get("diagnostic_ref") is not None:
                 asset_ref = record.payload["diagnostic_ref"]
                 digest = asset_ref[7:] if type(asset_ref) is str and asset_ref.startswith("sha256:") else None
@@ -232,6 +229,31 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
             expected = sequence + 1
 
         cutoff = end.audit_cutoff_runtime_sequence if end is not None else None
+        if end is not None:
+            if len(end_rows) != 1 or len(valid_end_records) != 1:
+                issues.append(_issue("SESSION_END_AUDIT_MISMATCH",
+                                     "End manifest requires one valid SessionEndedFact",
+                                     "session", critical=True))
+            else:
+                fact = valid_end_records[0]
+                expected_end_fields = {
+                    "audit_cutoff_runtime_sequence": end.audit_cutoff_runtime_sequence,
+                    "is_complete": end.is_complete,
+                    "capture_gap_count": len(end.capture_gaps),
+                    "final_enqueued_runtime_sequence": end.final_enqueued_runtime_sequence,
+                    "final_committed_runtime_sequence": end.final_committed_runtime_sequence,
+                    "critical_backlog_count": end.critical_backlog_count,
+                    "config_refs": end.config_hashes,
+                }
+                mismatches = [name for name, expected_value in expected_end_fields.items()
+                              if fact.payload[name] != expected_value]
+                if fact.runtime_sequence > cutoff:
+                    mismatches.append("runtime_sequence beyond cutoff")
+                if mismatches:
+                    issues.append(_issue("SESSION_END_AUDIT_MISMATCH",
+                                         "End Fact differs in " + ", ".join(mismatches),
+                                         "session", sequence=fact.runtime_sequence,
+                                         critical=True))
         if cutoff is not None and cutoff > prefix:
             issues.append(_issue("AUDIT_CUTOFF_UNAVAILABLE",
                                  f"cutoff {cutoff} exceeds verified prefix {prefix}",
@@ -249,14 +271,18 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
 
         clean = False
         if end is not None:
-            if end.clean_shutdown_verified and (
-                not end.submission_history_verified
-                or end.final_enqueued_runtime_sequence != end.final_committed_runtime_sequence
-                or end.final_committed_runtime_sequence != end.audit_cutoff_runtime_sequence
-                or end.critical_backlog_count != 0
+            if (end.final_committed_runtime_sequence > prefix
+                or end.final_committed_runtime_sequence < end.audit_cutoff_runtime_sequence
+                or end.final_committed_runtime_sequence > end.final_enqueued_runtime_sequence
+                or end.clean_shutdown_verified and (
+                    not end.submission_history_verified
+                    or end.final_enqueued_runtime_sequence != end.final_committed_runtime_sequence
+                    or end.final_committed_runtime_sequence != end.audit_cutoff_runtime_sequence
+                    or end.critical_backlog_count != 0
+                )
             ):
                 issues.append(_issue("END_WATERMARK_MISMATCH",
-                                     "clean End contradicts recorded cutoff, watermarks, or backlog",
+                                     "End contradicts durable prefix, cutoff, watermarks, or backlog",
                                      "persistence", critical=True))
             try:
                 clean = (not any(i.code == "END_WATERMARK_MISMATCH" for i in issues)

@@ -239,6 +239,27 @@ def test_inner_end_schema_is_checked_even_when_table_version_is_valid(tmp_path):
             reader.load_session_end(SESSION, 1)
 
 
+@pytest.mark.parametrize("table,column,value,loader", [
+    ("sessions", "manifest_json", "[]", "manifest"),
+    ("session_ends", "end_json", "null", "end"),
+])
+def test_nonobject_session_metadata_is_rejected_as_invalid_schema(
+        tmp_path, table, column, value, loader):
+    path = tmp_path / "audit.db"
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(_manifest())
+        store.append((_record(1),))
+        store.end_session(SessionEndManifest(SESSION, 1, 1, True, (), False))
+    with sqlite3.connect(path) as connection:
+        connection.execute(f"UPDATE {table} SET {column}=?", (value,))
+    with SQLiteAuditStore.open_readonly(path) as reader:
+        with pytest.raises(ValueError, match="schema"):
+            if loader == "manifest":
+                reader.load_session_manifest(SESSION, 1)
+            else:
+                reader.load_session_end(SESSION, 1)
+
+
 def test_post_end_failed_submission_invalidates_shutdown_evidence_after_reopen(tmp_path):
     path = tmp_path / "audit.db"
     with SQLiteAuditStore.open(path) as store:

@@ -475,11 +475,14 @@ class SQLiteAuditStore:
         if row[0] != 1:
             raise ValueError("unsupported session manifest schema")
         document = _parse_canonical_json(row[1])
-        if type(document.get("schema_version")) is not int or document["schema_version"] != 1:
+        if (not isinstance(document, dict) or type(document.get("schema_version")) is not int
+                or document["schema_version"] != 1):
             raise ValueError("unsupported session manifest schema")
         if document["session_id"] != str(session_id) or document["generation"] != generation:
             raise sqlite3.IntegrityError("session manifest identity mismatch")
         hashes = document["config_hashes"]
+        if not isinstance(hashes, dict):
+            raise ValueError("invalid session manifest config hashes")
         resources = self._load_snapshot(document["resource_manifest_hash"])
         bodies = {name: self._load_snapshot(digest) for name, digest in hashes.items()}
         bundle = FrozenConfigBundle(1, bodies, hashes, resources,
@@ -587,7 +590,8 @@ class SQLiteAuditStore:
         if row[0] != 1:
             raise ValueError("unsupported session end schema")
         body = _parse_canonical_json(row[1])
-        if type(body.get("schema_version")) is not int or body["schema_version"] != 1:
+        if (not isinstance(body, dict) or type(body.get("schema_version")) is not int
+                or body["schema_version"] != 1):
             raise ValueError("unsupported session end schema")
         body.pop("schema_version")
         body.pop("_request", None)
