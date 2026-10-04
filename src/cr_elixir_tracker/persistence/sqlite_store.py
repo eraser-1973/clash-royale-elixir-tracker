@@ -774,6 +774,13 @@ class SQLiteAuditStore:
         sql += " ORDER BY runtime_sequence"
         return tuple(self._connection.execute(sql, params))
 
+    def read_raw_asset_manifests(self) -> tuple[sqlite3.Row, ...]:
+        """Expose immutable asset metadata to read-only recovery inspection."""
+        self._require_open()
+        return tuple(self._connection.execute(
+            "SELECT * FROM asset_manifests ORDER BY content_hash"
+        ))
+
     def read_session(self, session_id: SessionId, generation: int,
                      cutoff_runtime_sequence: int | None = None) -> tuple[AuditRecord, ...]:
         return tuple(_row_to_record(row) for row in self.read_raw_session(

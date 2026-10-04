@@ -1,0 +1,298 @@
+"""Read-only recovery inspection of persisted Audit, session, and asset evidence."""
+
+from dataclasses import dataclass
+from json import JSONDecodeError
+import sqlite3
+from uuid import UUID
+
+from cr_elixir_tracker.domain.ids import SessionId
+from cr_elixir_tracker.persistence.assets import AssetIntegrityError, AssetReference, AssetStore
+from cr_elixir_tracker.persistence.audit import AuditRecord
+from cr_elixir_tracker.persistence.codec import build_default_codec
+from cr_elixir_tracker.persistence.sqlite_store import (
+    IncompleteCommandError, SQLiteAuditStore, _parse_canonical_json,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryIssue:
+    code: str
+    detail: str
+    component: str
+    severity: str
+    runtime_sequence: int | None = None
+    affects_replay: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SessionRecovery:
+    session_id: str
+    generation: int
+    issues: tuple[RecoveryIssue, ...]
+    last_contiguous_durable_sequence: int
+    audit_integrity_valid: bool
+    audit_complete: bool
+    clean_shutdown_verified: bool
+    replay_eligible: bool
+    audit_cutoff_runtime_sequence: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryReport:
+    sessions: tuple[SessionRecovery, ...]
+
+    @property
+    def issue_codes(self) -> frozenset[str]:
+        return frozenset(issue.code for session in self.sessions for issue in session.issues)
+
+
+def _issue(code: str, detail: str, component: str, *, sequence: int | None = None,
+           critical: bool = False) -> RecoveryIssue:
+    return RecoveryIssue(code, detail, component, "error" if critical else "warning",
+                         sequence, critical)
+
+
+def _asset_issue(reference: AssetReference, asset_store: AssetStore, *,
+                 sequence: int | None = None, critical: bool = False) -> RecoveryIssue | None:
+    try:
+        asset_store.read_verified(reference)
+    except FileNotFoundError:
+        return _issue("ASSET_MISSING", reference.relative_path, "asset", sequence=sequence,
+                      critical=critical)
+    except (AssetIntegrityError, ValueError, OSError) as exc:
+        return _issue("ASSET_INVALID", str(exc), "asset", sequence=sequence,
+                      critical=critical)
+    return None
+
+
+def _inspect_assets(manifest, asset_store: AssetStore) -> list[RecoveryIssue]:
+    issues = []
+    resources = manifest.frozen_config_bundle.resource_manifest
+    entries = resources.get("assets", ())
+    if type(entries) not in (tuple, list):
+        return [_issue("ASSET_REFERENCE_INVALID", "resource assets must be an array",
+                       "asset", critical=True)]
+    for entry in entries:
+        if not isinstance(entry, dict) and not hasattr(entry, "keys"):
+            issues.append(_issue("ASSET_REFERENCE_INVALID", "asset entry is not an object",
+                                 "asset", critical=True))
+            continue
+        critical = entry.get("role") != "diagnostic"
+        try:
+            reference = AssetReference(entry["relative_path"], entry["sha256"],
+                                       entry["byte_length"], entry["media_type"])
+            found = _asset_issue(reference, asset_store, critical=critical)
+            if found is not None:
+                issues.append(found)
+        except (KeyError, TypeError) as exc:
+            issues.append(_issue("ASSET_REFERENCE_INVALID", str(exc), "asset",
+                                 critical=critical))
+    return issues
+
+
+def _inspect_row(row, codec, issues: list[RecoveryIssue]) -> AuditRecord | None:
+    sequence = row["runtime_sequence"]
+    decoded = {}
+    for column in ("payload_json", "config_refs_json"):
+        try:
+            decoded[column] = _parse_canonical_json(row[column])
+        except (JSONDecodeError, ValueError, TypeError) as exc:
+            issues.append(_issue("MALFORMED_AUDIT_JSON", f"{column}: {exc}", "audit",
+                                 sequence=sequence, critical=True))
+            return None
+    try:
+        record = AuditRecord(
+            schema_version=row["schema_version"], record_id=UUID(row["record_id"]),
+            record_type=row["record_type"], session_id=SessionId.parse(row["session_id"]),
+            generation=row["generation"], runtime_sequence=sequence,
+            occurred_monotonic_ns=row["occurred_monotonic_ns"],
+            recorded_at_monotonic_ns=row["recorded_at_monotonic_ns"],
+            recorded_at_utc=row["recorded_at_utc"],
+            payload_schema_version=row["payload_schema_version"],
+            payload=decoded["payload_json"], config_refs=decoded["config_refs_json"],
+            source_command_id=row["source_command_id"],
+            causation_record_id=(UUID(row["causation_record_id"])
+                                 if row["causation_record_id"] else None),
+            correlation_id=UUID(row["correlation_id"]) if row["correlation_id"] else None,
+            producer=row["producer"], checksum=row["checksum"],
+        )
+    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        issues.append(_issue("INVALID_AUDIT_ENVELOPE", str(exc), "audit",
+                             sequence=sequence, critical=True))
+        return None
+    checksum_valid = record.verify_checksum()
+    if not checksum_valid:
+        issues.append(_issue("AUDIT_CHECKSUM_MISMATCH", str(record.record_id), "audit",
+                             sequence=sequence, critical=True))
+    try:
+        codec.decode(record.record_type, record.payload_schema_version, record.payload)
+    except (ValueError, TypeError, KeyError, OverflowError) as exc:
+        code = ("UNSUPPORTED_PAYLOAD_SCHEMA" if str(exc).startswith("unsupported schema:")
+                else "INVALID_PAYLOAD")
+        issues.append(_issue(code, str(exc), "audit", sequence=sequence, critical=True))
+        return None
+
+    for field, envelope in (
+        ("session_id", str(record.session_id)),
+        ("generation", record.generation),
+        ("runtime_sequence", record.runtime_sequence),
+        ("occurred_monotonic_ns", record.occurred_monotonic_ns),
+        ("source_command_id", record.source_command_id),
+        ("correlation_id", str(record.correlation_id) if record.correlation_id else None),
+    ):
+        if field in record.payload and record.payload[field] != envelope:
+            issues.append(_issue("PAYLOAD_ENVELOPE_MISMATCH", field, "audit",
+                                 sequence=sequence, critical=True))
+            return None
+    if "config_refs" in record.payload and record.payload["config_refs"] != record.config_refs:
+        issues.append(_issue("PAYLOAD_ENVELOPE_MISMATCH", "config_refs", "audit",
+                             sequence=sequence, critical=True))
+        return None
+    if record.record_type in ("CommandIntentFact", "CommandCompletedFact") and (
+        record.payload["command_id"] != record.source_command_id
+        or record.payload["correlation_id"] != (
+            str(record.correlation_id) if record.correlation_id else None
+        )
+    ):
+        issues.append(_issue("PAYLOAD_ENVELOPE_MISMATCH", "command provenance", "audit",
+                             sequence=sequence, critical=True))
+        return None
+    return record if checksum_valid else None
+
+
+def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryReport:
+    """Inspect durable rows; never repair Audit or infer lost in-memory submissions."""
+    codec = build_default_codec()
+    asset_rows = {row["content_hash"]: row for row in store.read_raw_asset_manifests()}
+    sessions = []
+    for session_text, generation in store.list_session_keys():
+        issues: list[RecoveryIssue] = []
+        prefix = 0
+        expected = 1
+        try:
+            session_id = SessionId.parse(session_text)
+        except (TypeError, ValueError) as exc:
+            sessions.append(SessionRecovery(session_text, generation,
+                (_issue("INVALID_SESSION_ID", str(exc), "session", critical=True),),
+                0, False, False, False, False, None))
+            continue
+
+        try:
+            manifest = store.load_session_manifest(session_id, generation)
+        except (ValueError, TypeError, KeyError, sqlite3.IntegrityError, JSONDecodeError) as exc:
+            manifest = None
+            issues.append(_issue("FROZEN_CONFIG_INVALID", str(exc), "config", critical=True))
+        if manifest is None and not any(i.code == "FROZEN_CONFIG_INVALID" for i in issues):
+            issues.append(_issue("SESSION_MANIFEST_MISSING", "frozen session manifest absent",
+                                 "config", critical=True))
+        if manifest is not None:
+            issues.extend(_inspect_assets(manifest, asset_store))
+
+        try:
+            end = store.load_session_end(session_id, generation)
+        except (ValueError, TypeError, KeyError, sqlite3.IntegrityError, JSONDecodeError) as exc:
+            end = None
+            issues.append(_issue("SESSION_END_INVALID", str(exc), "session", critical=True))
+        if end is None and not any(i.code == "SESSION_END_INVALID" for i in issues):
+            issues.append(_issue("SESSION_NOT_ENDED", "no persisted Session End", "session"))
+
+        rows = store.read_raw_session(session_id, generation)
+        for row in rows:
+            sequence = row["runtime_sequence"]
+            if sequence != expected:
+                issues.append(_issue("RUNTIME_SEQUENCE_GAP",
+                                     f"expected {expected}, found {sequence}", "audit",
+                                     sequence=sequence, critical=True))
+            record = _inspect_row(row, codec, issues)
+            if record is not None and sequence == prefix + 1:
+                prefix = sequence
+            if record is not None and record.record_type == "SessionEndedFact" and end is not None:
+                if (record.payload["audit_cutoff_runtime_sequence"]
+                        != end.audit_cutoff_runtime_sequence
+                        or record.payload["capture_gap_count"] != len(end.capture_gaps)):
+                    issues.append(_issue("SESSION_END_AUDIT_MISMATCH",
+                                         "SessionEndedFact cutoff or capture gaps disagree with End manifest",
+                                         "session", sequence=sequence, critical=True))
+            if record is not None and record.payload.get("diagnostic_ref") is not None:
+                asset_ref = record.payload["diagnostic_ref"]
+                digest = asset_ref[7:] if type(asset_ref) is str and asset_ref.startswith("sha256:") else None
+                metadata = asset_rows.get(digest) if digest is not None else None
+                if metadata is None:
+                    issues.append(_issue("ASSET_METADATA_MISSING", str(asset_ref), "asset",
+                                         sequence=sequence))
+                elif metadata["schema_version"] != 1 or metadata["content_hash"] != digest:
+                    issues.append(_issue("ASSET_REFERENCE_INVALID", str(asset_ref), "asset",
+                                         sequence=sequence))
+                else:
+                    reference = AssetReference(metadata["relative_path"], digest,
+                                               metadata["byte_length"], metadata["media_type"])
+                    found = _asset_issue(reference, asset_store, sequence=sequence)
+                    if found is not None:
+                        issues.append(found)
+            expected = sequence + 1
+
+        cutoff = end.audit_cutoff_runtime_sequence if end is not None else None
+        if cutoff is not None and cutoff > prefix:
+            issues.append(_issue("AUDIT_CUTOFF_UNAVAILABLE",
+                                 f"cutoff {cutoff} exceeds verified prefix {prefix}",
+                                 "audit", critical=True))
+        if end is not None and end.capture_gaps:
+            issues.append(_issue("CAPTURE_GAP", ", ".join(end.capture_gaps), "capture"))
+        if end is not None and end.incomplete_live_observation and not end.capture_gaps:
+            issues.append(_issue("LIVE_OBSERVATION_INCOMPLETE", "Session End records incomplete live observation",
+                                 "capture"))
+        if end is not None and end.critical_backlog_count:
+            issues.append(_issue("CRITICAL_BACKLOG", str(end.critical_backlog_count), "persistence"))
+        if end is not None and not end.is_complete:
+            issues.append(_issue("SESSION_MARKED_INCOMPLETE", "Session End is not complete",
+                                 "session"))
+
+        clean = False
+        if end is not None:
+            if end.clean_shutdown_verified and (
+                not end.submission_history_verified
+                or end.final_enqueued_runtime_sequence != end.final_committed_runtime_sequence
+                or end.final_committed_runtime_sequence != end.audit_cutoff_runtime_sequence
+                or end.critical_backlog_count != 0
+            ):
+                issues.append(_issue("END_WATERMARK_MISMATCH",
+                                     "clean End contradicts recorded cutoff, watermarks, or backlog",
+                                     "persistence", critical=True))
+            try:
+                clean = (not any(i.code == "END_WATERMARK_MISMATCH" for i in issues)
+                         and store.session_shutdown_verified(session_id, generation))
+            except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as exc:
+                issues.append(_issue("SHUTDOWN_EVIDENCE_INVALID", str(exc), "persistence",
+                                     critical=True))
+            if not clean:
+                issues.append(_issue("CLEAN_SHUTDOWN_UNVERIFIED",
+                                     "stored shutdown evidence does not cover current Audit",
+                                     "persistence"))
+
+        command_ids = sorted({row["source_command_id"] for row in rows
+                              if row["source_command_id"]})
+        for command_id in command_ids:
+            try:
+                store.get_command_result(session_id, generation, command_id)
+            except sqlite3.IntegrityError as exc:
+                issues.append(_issue("COMMAND_INTEGRITY_INVALID", str(exc), "command",
+                                     critical=True))
+            except (ValueError, TypeError, KeyError, JSONDecodeError) as exc:
+                issues.append(_issue("COMMAND_CACHE_INVALID", str(exc), "command",
+                                     critical=True))
+            except IncompleteCommandError as exc:
+                issues.append(_issue("COMMAND_INCOMPLETE", str(exc), "command"))
+
+        integrity = not any(issue.affects_replay and issue.component != "asset"
+                            for issue in issues)
+        audit_complete = bool(end is not None and end.is_complete and clean and integrity)
+        eligible = (
+            (cutoff is None and prefix > 0 or cutoff is not None and cutoff <= prefix)
+            and not any(issue.affects_replay and (
+                cutoff is None or issue.runtime_sequence is None
+                or issue.runtime_sequence <= cutoff
+            ) for issue in issues)
+        )
+        sessions.append(SessionRecovery(session_text, generation, tuple(issues), prefix,
+                                        integrity, audit_complete, clean, eligible, cutoff))
+    return RecoveryReport(tuple(sessions))
