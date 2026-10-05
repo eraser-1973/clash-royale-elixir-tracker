@@ -371,6 +371,22 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
                                          f"invalid Audit command lineage: {command_id}",
                                          "command", critical=True))
                 continue
+            completions = [record for record in evidence
+                           if record.record_type == "CommandCompletedFact"]
+            if not completions:
+                issues.append(_issue("COMMAND_INCOMPLETE",
+                                     f"command {command_id} is incomplete in verified Audit prefix",
+                                     "command"))
+                outcomes.append(CommandRecovery(command_id, "partial", expected_ids,
+                                                generated_ids))
+                continue
+            if len(completions) != 1:
+                issues.append(_issue("COMMAND_INTEGRITY_INVALID",
+                                     f"multiple command completions: {command_id}",
+                                     "command", critical=True))
+                outcomes.append(CommandRecovery(command_id, "integrity_invalid", expected_ids,
+                                                generated_ids))
+                continue
             try:
                 result = store.get_command_result(session_id, generation, command_id)
                 outcomes.append(CommandRecovery(command_id, "complete", expected_ids,

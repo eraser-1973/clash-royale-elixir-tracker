@@ -2,7 +2,10 @@
 
 import json
 import os
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import fields, is_dataclass, replace
+from enum import Enum
+from fractions import Fraction
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -23,6 +26,28 @@ from tests.integration.replay.test_audit_replay import SESSION, START, _facts, _
 
 
 CORRELATION = UUID(int=900)
+
+
+def _elixir_document(result):
+    """Canonical JSON-compatible representation of every result field and nested value."""
+    def normalize(value):
+        if isinstance(value, Fraction):
+            return {"numerator": value.numerator, "denominator": value.denominator}
+        if isinstance(value, UUID):
+            return str(value)
+        if isinstance(value, Enum):
+            return value.value
+        if is_dataclass(value):
+            return {field.name: normalize(getattr(value, field.name)) for field in fields(value)}
+        if isinstance(value, Mapping):
+            return {key: normalize(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [normalize(item) for item in value]
+        if value is None or type(value) in (bool, int, str):
+            return value
+        raise TypeError(f"unhandled Elixir result value: {type(value).__name__}")
+
+    return json.loads(canonical_json_bytes(normalize(result)))
 
 
 def _command_record(fact, *, session=SESSION, config_refs=None):
@@ -61,7 +86,7 @@ def _terminated_writer(path_text: str, *, uncommitted: bool = False) -> None:
     store.record_command_result(SESSION, 1, "cmd-noop", complete.record_id)
     result = AuditReplay(store).rebuild(ReplayRunSpec(SESSION, 1, 6, 4_000_000_000))
     print(json.dumps({"timeline_hash": result.timeline_hash,
-                      "elixir": str(result.elixir.raw_estimated_elixir)}), flush=True)
+                      "elixir": _elixir_document(result.elixir)}), flush=True)
     os._exit(0)
 
 
@@ -86,7 +111,11 @@ def test_crash_reopen_reconstructs_same_domain_result(tmp_path):
         after = AuditReplay(reopened).rebuild(ReplayRunSpec(
             SESSION, 1, session.last_contiguous_durable_sequence, 4_000_000_000))
         assert after.timeline_hash == before["timeline_hash"]
-        assert str(after.elixir.raw_estimated_elixir) == before["elixir"]
+        assert _elixir_document(after.elixir) == before["elixir"]
+        assert set(before["elixir"]) == {
+            "raw_estimated_elixir", "physical_display_elixir", "current_phase",
+            "current_rate", "consistency_status", "is_complete", "diagnostics", "trace",
+        }
         assert reopened.get_command_result(SESSION, 1, "cmd-noop") == {"status": "no_change"}
         assert session.command_outcome("cmd-noop").status == "complete"
         try:
@@ -145,7 +174,37 @@ def test_unfinished_session_replays_verified_prefix_before_later_gap(tmp_path):
         replay = AuditReplay(reopened).rebuild(ReplayRunSpec(
             SESSION, 1, session.last_contiguous_durable_sequence, 4_000_000_000))
         assert replay.timeline_hash == before["timeline_hash"]
-        assert str(replay.elixir.raw_estimated_elixir) == before["elixir"]
+        assert _elixir_document(replay.elixir) == before["elixir"]
+
+
+def test_completion_after_gap_cannot_complete_verified_command_prefix(tmp_path):
+    path = tmp_path / "audit.db"
+    manifest = _manifest()
+    raw = replace(_facts(manifest)[1], runtime_sequence=3,
+                  source_command_id="cmd-late-completion")
+    encoded = build_default_codec().encode(raw)
+    generated = AuditRecord.create(encoded.record_type, SESSION, 1, 3, START,
+                                   encoded.data, manifest.config_hashes,
+                                   "cmd-late-completion", correlation_id=CORRELATION)
+    intent = _command_record(CommandIntentFact(
+        SESSION, 1, 2, START, "cmd-late-completion", CORRELATION,
+        (generated.record_id,)))
+    completed = _command_record(CommandCompletedFact(
+        SESSION, 1, 5, START, "cmd-late-completion", CORRELATION,
+        (generated.record_id,), {"status": "accepted"}))
+    with SQLiteAuditStore.open(path) as store:
+        store.begin_session(manifest)
+        store.append((_row(_facts(manifest)[0], manifest, 1), intent, generated, completed))
+        store.record_command_result(SESSION, 1, "cmd-late-completion", completed.record_id)
+    with SQLiteAuditStore.open_readonly(path) as reopened:
+        session = scan_store(reopened, AssetStore(tmp_path / "assets")).sessions[0]
+        outcome = session.command_outcome("cmd-late-completion")
+        assert session.last_contiguous_durable_sequence == 3
+        assert outcome.status == "partial"
+        assert outcome.expected_generated_record_ids == (generated.record_id,)
+        assert outcome.durable_generated_record_ids == (generated.record_id,)
+        assert outcome.result is None
+        assert "COMMAND_INCOMPLETE" in {issue.code for issue in session.issues}
 
 
 def test_command_result_is_scoped_to_session_and_generation(tmp_path):
