@@ -5,9 +5,10 @@ from json import JSONDecodeError
 import sqlite3
 from uuid import UUID
 
+from cr_elixir_tracker.application.session_facts import CommandIntentFact
 from cr_elixir_tracker.domain.ids import SessionId
 from cr_elixir_tracker.persistence.assets import AssetIntegrityError, AssetReference, AssetStore
-from cr_elixir_tracker.persistence.audit import AuditRecord
+from cr_elixir_tracker.persistence.audit import AuditRecord, _snapshot_json
 from cr_elixir_tracker.persistence.codec import build_default_codec
 from cr_elixir_tracker.persistence.sqlite_store import (
     IncompleteCommandError, SQLiteAuditStore, _parse_canonical_json,
@@ -25,6 +26,21 @@ class RecoveryIssue:
 
 
 @dataclass(frozen=True, slots=True)
+class CommandRecovery:
+    """What the verified durable Audit prefix proves for one scoped command."""
+
+    command_id: str
+    status: str
+    expected_generated_record_ids: tuple[UUID, ...] = ()
+    durable_generated_record_ids: tuple[UUID, ...] = ()
+    result: object | None = None
+
+    def __post_init__(self) -> None:
+        if self.result is not None:
+            object.__setattr__(self, "result", _snapshot_json(self.result))
+
+
+@dataclass(frozen=True, slots=True)
 class SessionRecovery:
     session_id: str
     generation: int
@@ -35,6 +51,16 @@ class SessionRecovery:
     clean_shutdown_verified: bool
     replay_eligible: bool
     audit_cutoff_runtime_sequence: int | None
+    command_outcomes: tuple[CommandRecovery, ...] = ()
+
+    def command_outcome(self, command_id: str) -> CommandRecovery:
+        """Absence means no durable command execution evidence in this Session prefix."""
+        if type(command_id) is not str or not command_id:
+            raise ValueError("command_id must be non-empty")
+        for outcome in self.command_outcomes:
+            if outcome.command_id == command_id:
+                return outcome
+        return CommandRecovery(command_id, "not_executed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +223,7 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
             issues.append(_issue("SESSION_NOT_ENDED", "no persisted Session End", "session"))
 
         rows = store.read_raw_session(session_id, generation)
+        valid_records: list[AuditRecord] = []
         end_rows = [row for row in rows if row["record_type"] == "SessionEndedFact"]
         valid_end_records: list[AuditRecord] = []
         for row in rows:
@@ -208,6 +235,7 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
             record = _inspect_row(row, codec, issues)
             if record is not None and sequence == prefix + 1:
                 prefix = sequence
+                valid_records.append(record)
             if record is not None and record.record_type == "SessionEndedFact":
                 valid_end_records.append(record)
             if record is not None and record.payload.get("diagnostic_ref") is not None:
@@ -295,30 +323,86 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
                                      "stored shutdown evidence does not cover current Audit",
                                      "persistence"))
 
-        command_ids = sorted({row["source_command_id"] for row in rows
-                              if row["source_command_id"]})
-        for command_id in command_ids:
+        if manifest is not None and any(record.record_type == "ReplayCheckpointFact"
+                                        for record in valid_records):
+            from cr_elixir_tracker.replay.audit_replay import (
+                AuditReplay, ReplayIntegrityError, ReplayRunSpec,
+            )
             try:
-                store.get_command_result(session_id, generation, command_id)
+                AuditReplay(store).rebuild(ReplayRunSpec(
+                    session_id, generation, prefix,
+                    valid_records[-1].occurred_monotonic_ns,
+                ))
+            except ReplayIntegrityError as exc:
+                for diagnostic in exc.diagnostics:
+                    issues.append(_issue(diagnostic.code, diagnostic.detail, "checkpoint",
+                                         sequence=diagnostic.runtime_sequence, critical=True))
+
+        grouped: dict[str, list[AuditRecord]] = {}
+        for record in valid_records:
+            if record.source_command_id:
+                grouped.setdefault(record.source_command_id, []).append(record)
+        command_ids = sorted(grouped)
+        outcomes: list[CommandRecovery] = []
+        for command_id in command_ids:
+            evidence = grouped.get(command_id, [])
+            intent_records = [record for record in evidence
+                              if record.record_type == "CommandIntentFact"]
+            expected_ids: tuple[UUID, ...] = ()
+            generated_ids = tuple(record.record_id for record in evidence if record.record_type
+                                  not in ("CommandIntentFact", "CommandCompletedFact"))
+            if len(intent_records) == 1:
+                intent = codec.decode(intent_records[0].record_type,
+                                      intent_records[0].payload_schema_version,
+                                      intent_records[0].payload)
+                if type(intent) is CommandIntentFact:
+                    expected_ids = intent.expected_generated_record_ids
+            elif len(intent_records) > 1:
+                issues.append(_issue("COMMAND_INTEGRITY_INVALID", "multiple command intents",
+                                     "command", critical=True))
+            if not evidence or len(intent_records) != 1 or any(
+                record.correlation_id != intent_records[0].correlation_id
+                for record in evidence
+            ) or any(identifier not in expected_ids for identifier in generated_ids):
+                outcomes.append(CommandRecovery(command_id, "integrity_invalid",
+                                                expected_ids, generated_ids))
+                if not any(issue.code == "COMMAND_INTEGRITY_INVALID" for issue in issues):
+                    issues.append(_issue("COMMAND_INTEGRITY_INVALID",
+                                         f"invalid Audit command lineage: {command_id}",
+                                         "command", critical=True))
+                continue
+            try:
+                result = store.get_command_result(session_id, generation, command_id)
+                outcomes.append(CommandRecovery(command_id, "complete", expected_ids,
+                                                generated_ids, result))
             except sqlite3.IntegrityError as exc:
                 issues.append(_issue("COMMAND_INTEGRITY_INVALID", str(exc), "command",
                                      critical=True))
+                outcomes.append(CommandRecovery(command_id, "integrity_invalid", expected_ids,
+                                                generated_ids))
             except (ValueError, TypeError, KeyError, JSONDecodeError) as exc:
                 issues.append(_issue("COMMAND_CACHE_INVALID", str(exc), "command",
                                      critical=True))
+                outcomes.append(CommandRecovery(command_id, "integrity_invalid", expected_ids,
+                                                generated_ids))
             except IncompleteCommandError as exc:
                 issues.append(_issue("COMMAND_INCOMPLETE", str(exc), "command"))
+                outcomes.append(CommandRecovery(command_id, "partial", expected_ids,
+                                                generated_ids))
 
         integrity = not any(issue.affects_replay and issue.component != "asset"
                             for issue in issues)
         audit_complete = bool(end is not None and end.is_complete and clean and integrity)
+        recovery_cutoff = cutoff if cutoff is not None else prefix
         eligible = (
-            (cutoff is None and prefix > 0 or cutoff is not None and cutoff <= prefix)
+            recovery_cutoff > 0 and recovery_cutoff <= prefix
             and not any(issue.affects_replay and (
-                cutoff is None or issue.runtime_sequence is None
-                or issue.runtime_sequence <= cutoff
+                issue.code != "RUNTIME_SEQUENCE_GAP"
+                or issue.runtime_sequence is None
+                or issue.runtime_sequence <= recovery_cutoff
             ) for issue in issues)
         )
         sessions.append(SessionRecovery(session_text, generation, tuple(issues), prefix,
-                                        integrity, audit_complete, clean, eligible, cutoff))
+                                        integrity, audit_complete, clean, eligible, cutoff,
+                                        tuple(outcomes)))
     return RecoveryReport(tuple(sessions))
