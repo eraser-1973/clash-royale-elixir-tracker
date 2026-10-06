@@ -1,0 +1,16 @@
+# Placeholder geometry and parameter references; calibrate to the actual fixed window.
+# No card deck or template assets are selected by this example.
+schema_version: 1
+config_kind: vision_profile
+profile_id: fixed-window-example-v1
+frame_width: 1280
+frame_height: 720
+rois:
+  arena_event: {x: 160, y: 120, width: 960, height: 480}
+  timer: {x: 560, y: 16, width: 160, height: 64}
+masks:
+  ignore_timer_overlay: {x: 560, y: 120, width: 160, height: 48}
+template_manifest_ref: templates-placeholder-v1
+preprocess_parameters_ref: preprocess-placeholder-v1
+candidate_parameters_ref: candidates-placeholder-v1
+template_parameters_ref: recognition-placeholder-v1
