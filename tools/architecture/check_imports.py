@@ -25,12 +25,17 @@ DEFAULT_IMPORT_RULES: dict[str, set[str]] = {
     },
     "cr_elixir_tracker.vision": {
         "PySide6",
+        "queue",
+        "threading",
+        "mss",
         "sqlite3",
         "cr_elixir_tracker.application",
         "cr_elixir_tracker.workers",
         "cr_elixir_tracker.persistence",
         "cr_elixir_tracker.ui",
         "cr_elixir_tracker.domain",
+        "cr_elixir_tracker.windows",
+        "cr_elixir_tracker.evaluation",
     },
     "cr_elixir_tracker.application": {
         "PySide6",

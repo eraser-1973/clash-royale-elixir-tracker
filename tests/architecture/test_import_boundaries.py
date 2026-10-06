@@ -60,6 +60,26 @@ def test_default_rules_forbid_vision_importing_domain(tmp_path: Path) -> None:
 
 
 @pytest.mark.architecture
+def test_default_rules_keep_vision_core_free_of_runtime_dependencies(tmp_path: Path) -> None:
+    module = tmp_path / "cr_elixir_tracker" / "vision" / "bad.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(
+        "import queue\nimport threading\nimport mss\nimport sqlite3\n"
+        "import PySide6\nfrom cr_elixir_tracker import application, evaluation, windows, workers, ui\n",
+        encoding="utf-8",
+    )
+
+    violations = check_import_boundaries(tmp_path, DEFAULT_IMPORT_RULES)
+
+    assert [violation.imported_name for violation in violations] == [
+        "queue", "threading", "mss", "sqlite3", "PySide6",
+        "cr_elixir_tracker.application", "cr_elixir_tracker.evaluation",
+        "cr_elixir_tracker.windows", "cr_elixir_tracker.workers",
+        "cr_elixir_tracker.ui",
+    ]
+
+
+@pytest.mark.architecture
 def test_relative_imports_have_deterministic_location_evidence(tmp_path: Path) -> None:
     """Relative imports are resolved and violations are path/line ordered."""
     package = tmp_path / "cr_elixir_tracker"
