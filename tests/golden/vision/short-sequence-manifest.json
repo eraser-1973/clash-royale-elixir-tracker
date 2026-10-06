@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "fixture_kind": "synthetic-fixed-profile-engineering",
+  "scope": "Two authored births using placeholder eight-card textures; no real held-out, generalization, overlay latency or Stable Target claim.",
+  "annotation_origin": "Manually authored from the fixture schedule, without running Vision.",
+  "hash_encoding": "SHA-256 of UTF-8 JSON sorted keys, compact separators for embedded documents; raw bytes for NPZ and PNG.",
+  "npz_file": "short-sequence.npz",
+  "frame_count": 14,
+  "capture_interval_ns": 40000000,
+  "synthetic_emission_delay_ns": 5000000,
+  "latency_kind": "simulated capture-domain onset-to-emitted; not measured CPU or UI latency",
+  "match_tolerance_ns": 20000000,
+  "generator": {"script": "generate_short_sequence.py", "numpy": "2.5.3", "opencv": "4.14.0", "patch_seeds": [81,82,83,84,85,86,87,88]},
+  "hashes": {
+    "npz": "09f0b160f9b7c8d3536b72e7c114c5186f53555e2d2c7b706f0c3affd0edfe29",
+    "profile": "f51913128f4625ee3aab279f67b606a056dc43d7d6813a7e3219cb43b6925ccb",
+    "config": "23fd81852eca5705414ae156a57540db977ede5692e7d40a409a1d3751dbd03e",
+    "template_manifest": "6ce63a004a0343fcbef8afb68b71d48bb65405888e1972a087f24e9fbc537cfa"
+  },
+  "profile": {
+    "profile_id": "synthetic-720p-v1", "frame_width": 1280, "frame_height": 720,
+    "rois": {"arena_event": {"x": 80, "y": 80, "width": 1120, "height": 560}},
+    "masks": {}, "template_manifest_ref": "synthetic-eight-placeholders-v1"
+  },
+  "config": {
+    "config_version": "synthetic-replay-baseline-v1",
+    "roi_name": "arena_event", "change_threshold": 20,
+    "event_weight_permyriad": 6000, "card_weight_permyriad": 4000,
+    "preprocess": {"gray": true, "blur_kernel": 1, "clahe_clip_x100": 200, "clahe_tile_grid": [1,1], "edge_low": 50, "edge_high": 150},
+    "candidates": {
+      "onset_confirmation_ns": 40000000, "minimum_window_ns": 80000000,
+      "recommended_window_ns": 120000000, "maximum_window_ns": 240000000,
+      "stable_duration_ns": 80000000, "cancel_timeout_ns": 80000000,
+      "rearm_dwell_ns": 80000000, "max_sampling_gap_ns": 100000000,
+      "cancel_gap_ns": 200000000, "association_radius_px": 16,
+      "appearance_rmse": 12.0, "stable_rmse": 4.0, "min_local_contrast": 20.0,
+      "min_component_pixels": 9, "max_component_pixels": 4096,
+      "max_component_fraction": 0.25, "max_aspect_ratio": 6.0,
+      "rearm_changed_ratio": 0.1, "max_tracks": 16, "max_association_steps": 10000
+    },
+    "recognizer": {"minimum_score": 0.7, "minimum_margin": 0.08}
+  },
+  "template_manifest": {
+    "schema_version": 1, "config_version": "synthetic-eight-placeholders-v1",
+    "canonical_size": {"width": 12, "height": 12}, "match_method": "TM_CCOEFF_NORMED",
+    "cards": [
+      {"card_id":"card_01","enabled":true,"templates":[{"path":"card_01.png","sha256":"8586653f212ee2cbc6b8178758b6a5e5c58c4c6b23ed3d25f8235e93277af553"}]},
+      {"card_id":"card_02","enabled":true,"templates":[{"path":"card_02.png","sha256":"9c5648616da8593741406794b792e5550c8003235b829cdd433563dd382489c1"}]},
+      {"card_id":"card_03","enabled":true,"templates":[{"path":"card_03.png","sha256":"a58936cd8c536e1bbee1a4e173a43592bcb99574b6dfeaf495e2f2db99258d91"}]},
+      {"card_id":"card_04","enabled":true,"templates":[{"path":"card_04.png","sha256":"a04033683502a39e77673f2fa3710d25119a79e7fced8868693b73c13ffedf72"}]},
+      {"card_id":"card_05","enabled":true,"templates":[{"path":"card_05.png","sha256":"eb4287616eaef7da7f614dd79bfd344b48dc2a00343bf73b84e982b0c23349eb"}]},
+      {"card_id":"card_06","enabled":true,"templates":[{"path":"card_06.png","sha256":"280f044c90bd592ff311011466d5f1fdcfcc2bc8dedea802564d86427c8bbd87"}]},
+      {"card_id":"card_07","enabled":true,"templates":[{"path":"card_07.png","sha256":"007093637216dba99ce649e753097a5c250eb9debcbaa36c0041b35f4c520c6a"}]},
+      {"card_id":"card_08","enabled":true,"templates":[{"path":"card_08.png","sha256":"bf8c0887645ea5a637bba4d8580b55f4e07b785f4ca441110ad19067d2e16fb8"}]}
+    ]
+  },
+  "annotations": [
+    {"event_id": "authored-play-1", "onset_ns": 40000000, "card_id": "card_01"},
+    {"event_id": "authored-play-2", "onset_ns": 280000000, "card_id": "card_02"}
+  ],
+  "expected_outputs": [
+    {"lifecycle_outcome": "FINALIZED", "predicted_card_id": "card_01", "candidate_onset_monotonic_ns": 40000000, "captured_at_monotonic_ns": 120000000},
+    {"lifecycle_outcome": "FINALIZED", "predicted_card_id": "card_02", "candidate_onset_monotonic_ns": 280000000, "captured_at_monotonic_ns": 360000000}
+  ],
+  "performance": {"warmup_runs": 2, "measured_runs": 7, "maximum_p95_ms_per_frame": 2000,
+    "ceiling_scope": "Generous CI engineering feasibility ceiling only; not the product Feasibility Gate or Stable Target."}
+}
