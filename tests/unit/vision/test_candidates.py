@@ -217,6 +217,39 @@ def test_two_same_appearance_tracks_moving_together_use_alternative_matches():
     assert not any(o.kind == "CANCELLED" for o in outputs)
 
 
+def test_failed_assignment_branch_does_not_prune_valid_later_relocation():
+    tracker = CandidateTracker(CandidateConfig(appearance_rmse=10, association_radius_px=6))
+    blank = np.zeros((12, 20), dtype=np.uint8)
+    initial = blank.copy()
+    initial[4:8, 0:4] = [50, 90, 140, 40]
+    initial[4:8, 6:10] = [50, 100, 150, 50]
+    current = blank.copy()
+    current[4:8, 0:10] = [50, 100, 150, 50, 100, 150, 50, 80, 130, 30]
+    outputs = list(update(tracker, 0, blank, initial))
+    first_id = next(o.candidate_id for o in outputs if o.bounds.x == 0)
+    second_id = next(o.candidate_id for o in outputs if o.bounds.x == 6)
+    for t in (40, 80, 120):
+        outputs.extend(update(tracker, t, initial if t == 40 else current, current))
+    assert {o.candidate_id: o.bounds.x for o in finals(outputs)} == {first_id: 6, second_id: 0}
+    assert not any(o.kind == "CANCELLED" for o in outputs)
+
+
+def test_association_search_budget_reports_ambiguity_instead_of_evidence_loss():
+    tracker = CandidateTracker(CandidateConfig(max_association_steps=2, association_radius_px=32))
+    both = scene((70, 2, 220), (10, 10, 180), (30, 10, 180))
+    update(tracker, 0, scene(), both)
+    outputs = update(tracker, 40, both, both)
+    cancelled = [o for o in outputs if o.kind == "CANCELLED"]
+    assert len(cancelled) == 2
+    assert all(o.diagnostics["reason"] == "association_budget" for o in cancelled)
+    assert all(o.diagnostics["ambiguity"] for o in cancelled)
+    assert all(o.diagnostics["association_budget_exhausted"] for o in cancelled)
+    assert all(o.event_confidence == 0 for o in cancelled)
+    independent, = [o for o in outputs if o.bounds.x == 70]
+    assert independent.kind == "ACCUMULATING"
+    assert not independent.diagnostics["ambiguity"]
+
+
 def test_equal_minimum_recommended_maximum_window_allows_success_at_deadline():
     tracker = CandidateTracker(CandidateConfig(
         recommended_window_ns=80 * MS, maximum_window_ns=80 * MS,
@@ -323,6 +356,7 @@ def test_immutable_outcomes_preserve_readonly_patch_and_configuration():
     {"minimum_window_ns": 200 * MS}, {"onset_confirmation_ns": 100 * MS},
     {"max_tracks": 0}, {"max_sampling_gap_ns": 300 * MS},
     {"appearance_rmse": float("nan")}, {"min_component_pixels": 0},
+    {"max_association_steps": 0},
 ])
 def test_invalid_config_rejected(changes):
     with pytest.raises((ValueError, TypeError)):

@@ -28,6 +28,8 @@ class CandidateConfig:
     Early finalize needs minimum_window AND stable_duration observed evidence;
     otherwise recommended_window and minimum observed evidence are required.
     maximum_window is an inclusive deadline, never permission to finalize weak evidence.
+    max_association_steps caps option visits per update; exhaustion diagnoses
+    uncertainty for potentially competing tracks instead of reporting absence.
     """
 
     onset_confirmation_ns: int = 40_000_000
@@ -49,6 +51,7 @@ class CandidateConfig:
     max_aspect_ratio: float = 6.0
     rearm_changed_ratio: float = 0.1
     max_tracks: int = 16
+    max_association_steps: int = 10_000
 
     def __post_init__(self) -> None:
         for name in (
@@ -56,6 +59,7 @@ class CandidateConfig:
             "maximum_window_ns", "stable_duration_ns", "cancel_timeout_ns",
             "rearm_dwell_ns", "max_sampling_gap_ns", "cancel_gap_ns",
             "association_radius_px", "min_component_pixels", "max_component_pixels", "max_tracks",
+            "max_association_steps",
         ):
             value = getattr(self, name)
             if type(value) is not int or value <= 0:
@@ -115,6 +119,7 @@ class _Track:
     quiet_duration: int = 0
     max_gap: int = 0
     ambiguity: bool = False
+    association_limited: bool = False
 
 
 def _crop(image: np.ndarray, bounds: Rect) -> np.ndarray:
@@ -175,20 +180,30 @@ class CandidateTracker:
              float(scores[rows[k], cols[k]])) for k in order
         )
 
-    def _associate(self, image: np.ndarray) -> tuple[list[tuple[Rect, float] | None], set[int]]:
+    def _associate(self, image: np.ndarray) -> tuple[list[tuple[Rect, float] | None], set[int], set[int]]:
         options = [self._locations(image, track) for track in self._tracks]
         assigned: list[tuple[Rect, float] | None] = [None] * len(options)
         ambiguous: set[int] = set()
+        limited: set[int] = set()
+        steps = 0
+        exhausted = False
 
         def distance(i: int, bounds: Rect) -> int:
             old = self._tracks[i].bounds
             return (bounds.x - old.x) ** 2 + (bounds.y - old.y) ** 2
 
         def place(i: int, visited: set[int], reserved: tuple[Rect, ...]) -> bool:
+            nonlocal steps, exhausted
             if i in visited:
                 return False
-            visited.add(i)
+            # Failed alternatives have different reserved geometry. Their path
+            # must not prune an owner from a later, feasible alternative.
+            path = visited | {i}
             for option in options[i]:
+                if steps >= self.config.max_association_steps:
+                    exhausted = True
+                    return False
+                steps += 1
                 bounds = option[0]
                 if any(_overlap(bounds, rect) for rect in reserved):
                     continue
@@ -197,9 +212,11 @@ class CandidateTracker:
                 if not conflicts:
                     assigned[i] = option
                     return True
-                if len(conflicts) == 1 and place(conflicts[0], visited, reserved + (bounds,)):
+                if len(conflicts) == 1 and place(conflicts[0], path, reserved + (bounds,)):
                     assigned[i] = option
                     return True
+                if exhausted:
+                    return False
             return False
 
         # Closest tracks own scarce observations first. An augmenting path can
@@ -207,8 +224,28 @@ class CandidateTracker:
         # is discarded merely because an earlier track claimed its first choice.
         order = sorted((i for i in range(len(options)) if options[i]),
                        key=lambda i: (distance(i, options[i][0][0]), options[i][0][1], i))
-        for i in order:
+        for position, i in enumerate(order):
             place(i, set(), ())
+            if exhausted:
+                limited.update(order[position:])
+                # Conservative option envelopes propagate uncertainty to all
+                # potentially competing owners; disjoint settled tracks stay valid.
+                envelopes = {}
+                for j in order:
+                    left = min(option[0].x for option in options[j])
+                    top = min(option[0].y for option in options[j])
+                    right = max(option[0].x + option[0].width for option in options[j])
+                    bottom = max(option[0].y + option[0].height for option in options[j])
+                    envelopes[j] = Rect(left, top, right - left, bottom - top)
+                pending = list(limited)
+                while pending:
+                    current = pending.pop()
+                    for j in order:
+                        if j not in limited and _overlap(envelopes[current], envelopes[j]):
+                            limited.add(j)
+                            pending.append(j)
+                ambiguous.update(limited)
+                break
         for i in order:
             if assigned[i] is not None:
                 continue
@@ -218,7 +255,7 @@ class CandidateTracker:
                 for j in conflicts:
                     if len(conflicts) > 1 or distance(i, bounds) == distance(j, assigned[j][0]):
                         ambiguous.update((i, j))
-        return assigned, ambiguous
+        return assigned, ambiguous, limited
 
     def _was_present(self, evidence: ChangeEvidence, patch: np.ndarray, bounds: Rect) -> bool:
         scores, x, y = self._matches(evidence.previous_gray, patch, bounds)
@@ -263,6 +300,7 @@ class CandidateTracker:
             score, MappingProxyType({"reason": reason, "ambiguity": track.ambiguity,
                                      "max_sampling_gap_ns": track.max_gap,
                                      "onset_confirmed": track.observed >= c.onset_confirmation_ns,
+                                     "association_budget_exhausted": track.association_limited,
                                      "proposal_basis": "single_connected_component",
                                      "multiplicity": "unresolved"}),
         )
@@ -280,7 +318,7 @@ class CandidateTracker:
         interval = 0 if self._last_capture is None else now - self._last_capture
         gap = interval > c.max_sampling_gap_ns
         duration = 0 if gap else interval
-        locations, ambiguous = self._associate(evidence.current_gray)
+        locations, ambiguous, limited = self._associate(evidence.current_gray)
         outputs: list[CandidateOutcome] = []
         tracks: list[_Track] = []
         occupied: list[Rect] = []
@@ -299,14 +337,17 @@ class CandidateTracker:
                             observed=observed, stable=stable, quiet=quiet,
                             quiet_duration=old.quiet_duration + duration if quiet and old.quiet and not gap else 0,
                             max_gap=max(old.max_gap, interval if gap else 0),
-                            ambiguity=old.ambiguity or i in ambiguous)
+                            ambiguity=old.ambiguity or i in ambiguous,
+                            association_limited=old.association_limited or i in limited)
             if old.state == "ACCUMULATING":
                 can_finalize = (present and observed >= c.minimum_window_ns
                                 and now - old.onset <= c.maximum_window_ns
                                 and (stable >= c.stable_duration_ns
                                      or now - old.onset >= c.recommended_window_ns))
                 reason = None
-                if i in ambiguous:
+                if i in limited:
+                    reason = "association_budget"
+                elif i in ambiguous:
                     reason = "ambiguous_association"
                 elif interval >= c.cancel_gap_ns:
                     reason = "sampling_gap"
