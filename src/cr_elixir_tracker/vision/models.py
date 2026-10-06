@@ -182,6 +182,14 @@ class RecognitionResult:
     margin: float
     diagnostics: Mapping[str, object]
 
+    @property
+    def top1_score(self) -> float | None:
+        return self.top_scores[0][1] if self.top_scores else None
+
+    @property
+    def top2_score(self) -> float | None:
+        return self.top_scores[1][1] if len(self.top_scores) > 1 else None
+
     def __post_init__(self) -> None:
         if self.predicted_card_id is not None:
             _nonempty(self.predicted_card_id, "predicted_card_id")

@@ -1,0 +1,49 @@
+# Schema illustration only: card_01..card_08 are not an approved real deck.
+# No PNG files are bundled here. Replace every zero hash with encoded-file SHA-256.
+schema_version: 1
+config_version: placeholder-templates-v1
+canonical_size:
+  width: 24
+  height: 24
+match_method: TM_CCOEFF_NORMED
+cards:
+  - card_id: card_01
+    enabled: true
+    templates:
+      - path: card_01.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_02
+    enabled: true
+    templates:
+      - path: card_02.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_03
+    enabled: true
+    templates:
+      - path: card_03.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_04
+    enabled: true
+    templates:
+      - path: card_04.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_05
+    enabled: true
+    templates:
+      - path: card_05.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_06
+    enabled: true
+    templates:
+      - path: card_06.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_07
+    enabled: true
+    templates:
+      - path: card_07.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+  - card_id: card_08
+    enabled: true
+    templates:
+      - path: card_08.png
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
