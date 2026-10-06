@@ -1,0 +1,98 @@
+# ILLUSTRATIVE/SYNTHETIC SCHEMA ONLY. No real recording, configured deck, card
+# asset or evaluable corpus is provided. Paths and zero image/source hashes are
+# placeholders; this example intentionally fails validation until replaced.
+# Canonical roles: train=TemplateSource, tune=Validation, test=Heldout.
+# Split whole matches AND sessions exclusively. Never hide difficult examples.
+# If Heldout was used to tune any threshold/parameter, promote the entire affected
+# match/session to Validation, record that history, and collect NEW Heldout.
+# TemplateSource must also not be reused as Validation or Heldout.
+# Required eight-card/six-negative coverage is corpus-wide. Validation reports
+# coverage for each split; this illustrative Heldout has NO positive cards and
+# cannot establish eight-card recognition accuracy or any real performance.
+# Validate: python -m tools.vision.validate_dataset dataset/manifest.json
+# Extract: python -m tools.vision.extract_patches --annotations annotations.yaml
+#          --video recording.avi --output dataset
+# For extractor input keep profile/version/roles/labels and sample annotation
+# fields; replace source_timestamp_ms with timestamp_ms and remove output-only
+# path/sha256/profile_hash/source_id/decoded_* fields. The extractor records these.
+schema_version: 1
+dataset_version: illustrative-synthetic-v1
+split_roles: {TemplateSource: train, Validation: tune, Heldout: test}
+heldout_used_for_tuning: false
+template_source_used_for_tuning: false
+card_labels:
+  - illustrative-card-0
+  - illustrative-card-1
+  - illustrative-card-2
+  - illustrative-card-3
+  - illustrative-card-4
+  - illustrative-card-5
+  - illustrative-card-6
+  - illustrative-card-7
+profile:
+  profile_id: synthetic-v1
+  frame_width: 64
+  frame_height: 48
+  rois:
+    event: {x: 8, y: 10, width: 20, height: 16}
+  template_manifest_ref: synthetic-placeholder-v1
+profile_hash: &profile_hash e26bc8c60c4bee93367c98dde01cabef5f6cbdf16820b4024c7dcd86ded14b96
+sources:
+  - source_id: illustrative-source
+    video_path: illustrative-generated-video.avi
+    video_sha256: &placeholder_hash '0000000000000000000000000000000000000000000000000000000000000000'
+    annotation_path: illustrative-annotations.yaml
+    annotation_sha256: *placeholder_hash
+    decode_backend: illustrative-only
+    fps: 10
+    frame_count: 16
+samples:
+  - &positive
+    sample_id: p0
+    path: patches/p0.png
+    sha256: *placeholder_hash
+    profile_hash: *profile_hash
+    source_id: illustrative-source
+    source_timestamp_ms: 0
+    decoded_timestamp_ms: 0
+    decoded_frame_index: 0
+    decoded_frame_shape: [48, 64, 3]
+    roi: event
+    kind: positive
+    label: illustrative-card-0
+    match_id: illustrative-template-match
+    session_id: illustrative-template-session
+    split: train
+    used_for_tuning: false
+  - {<<: *positive, sample_id: p1, path: patches/p1.png, label: illustrative-card-1,
+     source_timestamp_ms: 100, decoded_timestamp_ms: 100, decoded_frame_index: 1}
+  - {<<: *positive, sample_id: p2, path: patches/p2.png, label: illustrative-card-2,
+     source_timestamp_ms: 200, decoded_timestamp_ms: 200, decoded_frame_index: 2}
+  - {<<: *positive, sample_id: p3, path: patches/p3.png, label: illustrative-card-3,
+     source_timestamp_ms: 300, decoded_timestamp_ms: 300, decoded_frame_index: 3}
+  - {<<: *positive, sample_id: p4, path: patches/p4.png, label: illustrative-card-4,
+     source_timestamp_ms: 400, decoded_timestamp_ms: 400, decoded_frame_index: 4}
+  - {<<: *positive, sample_id: p5, path: patches/p5.png, label: illustrative-card-5,
+     source_timestamp_ms: 500, decoded_timestamp_ms: 500, decoded_frame_index: 5}
+  - {<<: *positive, sample_id: p6, path: patches/p6.png, label: illustrative-card-6,
+     source_timestamp_ms: 600, decoded_timestamp_ms: 600, decoded_frame_index: 6}
+  - {<<: *positive, sample_id: p7, path: patches/p7.png, label: illustrative-card-7,
+     source_timestamp_ms: 700, decoded_timestamp_ms: 700, decoded_frame_index: 7}
+  - {<<: *positive, sample_id: n0, path: patches/n0.png, kind: negative, label: no-play,
+     source_timestamp_ms: 800, decoded_timestamp_ms: 800, decoded_frame_index: 8,
+     match_id: illustrative-heldout-match, session_id: illustrative-heldout-session, split: test}
+  - {<<: *positive, sample_id: n1, path: patches/n1.png, kind: negative, label: effects,
+     source_timestamp_ms: 900, decoded_timestamp_ms: 900, decoded_frame_index: 9,
+     match_id: illustrative-validation-match, session_id: illustrative-validation-session, split: tune}
+  - {<<: *positive, sample_id: n2, path: patches/n2.png, kind: negative, label: moving-units,
+     source_timestamp_ms: 1000, decoded_timestamp_ms: 1000, decoded_frame_index: 10,
+     match_id: illustrative-heldout-match, session_id: illustrative-heldout-session, split: test}
+  - {<<: *positive, sample_id: n3, path: patches/n3.png, kind: negative, label: tower-attacks,
+     source_timestamp_ms: 1100, decoded_timestamp_ms: 1100, decoded_frame_index: 11,
+     match_id: illustrative-validation-match, session_id: illustrative-validation-session, split: tune}
+  - {<<: *positive, sample_id: n4, path: patches/n4.png, kind: negative, label: UI-animation,
+     source_timestamp_ms: 1200, decoded_timestamp_ms: 1200, decoded_frame_index: 12,
+     match_id: illustrative-heldout-match, session_id: illustrative-heldout-session, split: test}
+  - {<<: *positive, sample_id: n5, path: patches/n5.png, kind: negative, label: similar-activity,
+     source_timestamp_ms: 1300, decoded_timestamp_ms: 1300, decoded_frame_index: 13,
+     match_id: illustrative-validation-match, session_id: illustrative-validation-session, split: tune}
