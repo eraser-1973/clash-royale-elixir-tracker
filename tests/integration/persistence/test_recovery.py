@@ -29,12 +29,21 @@ SESSION = SessionId.parse("00000000-0000-4000-8000-000000000001")
 OTHER_SESSION = SessionId.parse("00000000-0000-4000-8000-000000000002")
 
 
-def _record(sequence: int, *, session=SESSION) -> AuditRecord:
-    fact = WorkerFaultFact(session, 1, sequence, sequence * 10,
-                           UUID(int=100 + sequence), "capture", "test", True, None)
+def _record(sequence: int, *, session=SESSION, manifest=None) -> AuditRecord:
+    manifest = _manifest() if manifest is None else manifest
+    if sequence == 1:
+        fact = SessionStartedFact(
+            session, 1, 1, 10, 10, ClockModelState.initial(10), 0,
+            content_hash({"schema_version": 1, "content_hashes": manifest.config_hashes,
+                          "resource_manifest_hash": manifest.frozen_config_bundle.resource_manifest_hash}),
+            manifest.config_hashes,
+        )
+    else:
+        fact = WorkerFaultFact(session, 1, sequence, sequence * 10,
+                               UUID(int=100 + sequence), "capture", "test", True, None)
     encoded = build_default_codec().encode(fact)
     return AuditRecord.create(encoded.record_type, session, 1, sequence,
-                              sequence * 10, encoded.data, {})
+                              sequence * 10, encoded.data, manifest.config_hashes)
 
 
 def _manifest(assets=()):
@@ -161,13 +170,14 @@ def test_recovery_separates_optional_missing_asset_from_audit_integrity(tmp_path
     assets = AssetStore(tmp_path / "assets")
     reference = assets.put(b"optional image", "image/png")
     path = tmp_path / "audit.db"
+    manifest = _manifest(({"relative_path": reference.relative_path,
+                           "sha256": reference.sha256,
+                           "byte_length": reference.byte_length,
+                           "media_type": reference.media_type,
+                           "role": "diagnostic"},))
     with SQLiteAuditStore.open(path) as writer:
-        writer.begin_session(_manifest(({"relative_path": reference.relative_path,
-                                         "sha256": reference.sha256,
-                                         "byte_length": reference.byte_length,
-                                         "media_type": reference.media_type,
-                                         "role": "diagnostic"},)))
-        writer.append((_record(1),))
+        writer.begin_session(manifest)
+        writer.append((_record(1, manifest=manifest),))
         _end(writer, 2)
     (assets.root / reference.relative_path).unlink()
     with SQLiteAuditStore.open_readonly(path) as reader:
@@ -202,7 +212,8 @@ def test_recovery_flags_capture_gap_and_incomplete_command_without_audit_corrupt
     command = CommandIntentFact(SESSION, 1, 2, 20, "cmd-1", UUID(int=99), (UUID(int=111),))
     encoded = build_default_codec().encode(command)
     marker = AuditRecord.create(encoded.record_type, SESSION, 1, 2, 20,
-                                encoded.data, {}, "cmd-1", correlation_id=UUID(int=99))
+                                encoded.data, _manifest().config_hashes, "cmd-1",
+                                correlation_id=UUID(int=99))
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
         writer.append((_record(1), marker))
@@ -238,14 +249,15 @@ def test_recovery_validates_diagnostic_ref_through_asset_manifest_table(tmp_path
     path = tmp_path / "audit.db"
     assets = AssetStore(tmp_path / "assets")
     reference = assets.put(b"diagnostic bytes", "image/png")
-    fact = WorkerFaultFact(SESSION, 1, 1, 10, UUID(int=101), "capture", "test", True,
+    fact = WorkerFaultFact(SESSION, 1, 2, 20, UUID(int=101), "capture", "test", True,
                            "sha256:" + reference.sha256)
     encoded = build_default_codec().encode(fact)
-    record = AuditRecord.create(encoded.record_type, SESSION, 1, 1, 10, encoded.data, {})
+    record = AuditRecord.create(encoded.record_type, SESSION, 1, 2, 20, encoded.data,
+                                _manifest().config_hashes)
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
-        writer.append((record,))
-        _end(writer, 2)
+        writer.append((_record(1), record))
+        _end(writer, 3)
     with sqlite3.connect(path) as connection:
         connection.execute("INSERT INTO asset_manifests VALUES (?,?,?,?,?)",
                            (reference.sha256, 1, reference.relative_path,
@@ -285,20 +297,21 @@ def test_recovery_rejects_nested_clock_schema_with_recomputed_checksum(tmp_path)
 def test_recovery_rejects_derived_command_cache_that_disagrees_with_audit(tmp_path):
     path = tmp_path / "audit.db"
     correlation = UUID(int=99)
-    intent = CommandIntentFact(SESSION, 1, 1, 10, "noop", correlation, ())
-    completion = CommandCompletedFact(SESSION, 1, 2, 20, "noop", correlation,
+    intent = CommandIntentFact(SESSION, 1, 2, 20, "noop", correlation, ())
+    completion = CommandCompletedFact(SESSION, 1, 3, 30, "noop", correlation,
                                       (), {"status": "no_change"})
 
     def command_record(fact):
         encoded = build_default_codec().encode(fact)
         return AuditRecord.create(encoded.record_type, SESSION, 1, fact.runtime_sequence,
-                                  fact.occurred_monotonic_ns, encoded.data, {}, fact.command_id,
+                                  fact.occurred_monotonic_ns, encoded.data, _manifest().config_hashes,
+                                  fact.command_id,
                                   correlation_id=correlation)
 
     records = (command_record(intent), command_record(completion))
     with SQLiteAuditStore.open(path) as writer:
         writer.begin_session(_manifest())
-        writer.append(records)
+        writer.append((_record(1), *records))
         writer.record_command_result(SESSION, 1, "noop", records[1].record_id)
     with sqlite3.connect(path) as connection:
         cached = json.loads(connection.execute("SELECT result_json FROM processed_commands").fetchone()[0])

@@ -8,7 +8,7 @@ from uuid import UUID
 from cr_elixir_tracker.application.session_facts import CommandIntentFact
 from cr_elixir_tracker.domain.ids import SessionId
 from cr_elixir_tracker.persistence.assets import AssetIntegrityError, AssetReference, AssetStore
-from cr_elixir_tracker.persistence.audit import AuditRecord, _snapshot_json
+from cr_elixir_tracker.persistence.audit import AuditRecord, SessionEndManifest, _snapshot_json
 from cr_elixir_tracker.persistence.codec import build_default_codec
 from cr_elixir_tracker.persistence.sqlite_store import (
     IncompleteCommandError, SQLiteAuditStore, _parse_canonical_json,
@@ -186,6 +186,31 @@ def _inspect_row(row, codec, issues: list[RecoveryIssue]) -> AuditRecord | None:
     return record if checksum_valid else None
 
 
+def _capture_gap_issues(records: list[AuditRecord], end: SessionEndManifest | None,
+                        cutoff: int) -> list[RecoveryIssue]:
+    """Gap facts remain observation-loss evidence after resume closes the gap."""
+    gap_ids = {
+        record.payload["gap_id"] for record in records
+        if record.runtime_sequence <= cutoff and record.record_type in (
+            "CaptureGapStartedFact", "CaptureGapEndedFact")
+    }
+    issues = []
+    if gap_ids or end is not None and end.capture_gaps:
+        detail = (", ".join(sorted(gap_ids)) if gap_ids else ", ".join(end.capture_gaps))
+        issues.append(_issue("CAPTURE_GAP", detail, "capture"))
+    if end is not None:
+        if len(gap_ids) != len(end.capture_gaps):
+            issues.append(_issue(
+                "CAPTURE_GAP_SUMMARY_MISMATCH",
+                f"Audit records {len(gap_ids)} gaps; End summarizes {len(end.capture_gaps)}",
+                "capture",
+            ))
+        if end.incomplete_live_observation and not gap_ids and not end.capture_gaps:
+            issues.append(_issue("LIVE_OBSERVATION_INCOMPLETE",
+                                 "Session End records incomplete live observation", "capture"))
+    return issues
+
+
 def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryReport:
     """Inspect durable rows; never repair Audit or infer lost in-memory submissions."""
     codec = build_default_codec()
@@ -286,11 +311,9 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
             issues.append(_issue("AUDIT_CUTOFF_UNAVAILABLE",
                                  f"cutoff {cutoff} exceeds verified prefix {prefix}",
                                  "audit", critical=True))
-        if end is not None and end.capture_gaps:
-            issues.append(_issue("CAPTURE_GAP", ", ".join(end.capture_gaps), "capture"))
-        if end is not None and end.incomplete_live_observation and not end.capture_gaps:
-            issues.append(_issue("LIVE_OBSERVATION_INCOMPLETE", "Session End records incomplete live observation",
-                                 "capture"))
+        capture_issues = _capture_gap_issues(valid_records, end,
+                                             cutoff if cutoff is not None else prefix)
+        issues.extend(capture_issues)
         if end is not None and end.critical_backlog_count:
             issues.append(_issue("CRITICAL_BACKLOG", str(end.critical_backlog_count), "persistence"))
         if end is not None and not end.is_complete:
@@ -323,19 +346,15 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
                                      "stored shutdown evidence does not cover current Audit",
                                      "persistence"))
 
-        if manifest is not None and any(record.record_type == "ReplayCheckpointFact"
-                                        for record in valid_records):
+        if manifest is not None and prefix > 0:
             from cr_elixir_tracker.replay.audit_replay import (
-                AuditReplay, ReplayIntegrityError, ReplayRunSpec,
+                AuditReplay, ReplayIntegrityError,
             )
             try:
-                AuditReplay(store).rebuild(ReplayRunSpec(
-                    session_id, generation, prefix,
-                    valid_records[-1].occurred_monotonic_ns,
-                ))
+                AuditReplay(store).validate_prefix(session_id, generation, prefix)
             except ReplayIntegrityError as exc:
                 for diagnostic in exc.diagnostics:
-                    issues.append(_issue(diagnostic.code, diagnostic.detail, "checkpoint",
+                    issues.append(_issue(diagnostic.code, diagnostic.detail, "replay",
                                          sequence=diagnostic.runtime_sequence, critical=True))
 
         grouped: dict[str, list[AuditRecord]] = {}
@@ -388,7 +407,8 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
                                                 generated_ids))
                 continue
             try:
-                result = store.get_command_result(session_id, generation, command_id)
+                result = store.get_command_result(session_id, generation, command_id,
+                                                  cutoff_runtime_sequence=prefix)
                 outcomes.append(CommandRecovery(command_id, "complete", expected_ids,
                                                 generated_ids, result))
             except sqlite3.IntegrityError as exc:
@@ -408,7 +428,8 @@ def scan_store(store: SQLiteAuditStore, asset_store: AssetStore) -> RecoveryRepo
 
         integrity = not any(issue.affects_replay and issue.component != "asset"
                             for issue in issues)
-        audit_complete = bool(end is not None and end.is_complete and clean and integrity)
+        audit_complete = bool(end is not None and end.is_complete and clean and integrity
+                              and not capture_issues)
         recovery_cutoff = cutoff if cutoff is not None else prefix
         eligible = (
             recovery_cutoff > 0 and recovery_cutoff <= prefix

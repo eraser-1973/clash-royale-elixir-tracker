@@ -36,6 +36,15 @@ def _fail(code: str, detail: str, sequence: int | None = None) -> None:
     raise ReplayIntegrityError(ReplayDiagnostic(code, detail, sequence))
 
 
+def _validate_prefix_scope(session_id: SessionId, generation: int, cutoff: int) -> None:
+    if type(session_id) is not SessionId:
+        raise TypeError("session_id must be SessionId")
+    if type(generation) is not int or generation <= 0:
+        raise ValueError("generation must be positive")
+    if type(cutoff) is not int or cutoff <= 0:
+        raise ValueError("cutoff_runtime_sequence must be positive")
+
+
 @dataclass(frozen=True, slots=True)
 class ReplayRunSpec:
     session_id: SessionId
@@ -44,12 +53,7 @@ class ReplayRunSpec:
     query_monotonic_ns: int
 
     def __post_init__(self) -> None:
-        if type(self.session_id) is not SessionId:
-            raise TypeError("session_id must be SessionId")
-        if type(self.generation) is not int or self.generation <= 0:
-            raise ValueError("generation must be positive")
-        if type(self.cutoff_runtime_sequence) is not int or self.cutoff_runtime_sequence <= 0:
-            raise ValueError("cutoff_runtime_sequence must be positive")
+        _validate_prefix_scope(self.session_id, self.generation, self.cutoff_runtime_sequence)
         if type(self.query_monotonic_ns) is not int or self.query_monotonic_ns < 0:
             raise ValueError("query_monotonic_ns must be non-negative")
 
@@ -68,6 +72,16 @@ class ReplayResult:
     diagnostics: tuple[ReplayDiagnostic, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _RestoredPrefix:
+    decoded_records: tuple[object, ...]
+    clock_state: ClockModelState
+    clock_revision: int
+    timeline: TimelineProjection
+    rules: GameRuleSet
+    cards: CardCatalog
+
+
 class AuditReplay:
     def __init__(self, store: SQLiteAuditStore, cards: CardCatalog | None = None,
                  rules: GameRuleSet | None = None):
@@ -79,8 +93,30 @@ class AuditReplay:
     def rebuild(self, spec: ReplayRunSpec) -> ReplayResult:
         if type(spec) is not ReplayRunSpec:
             raise TypeError("spec must be ReplayRunSpec")
+        prefix = self._restore_prefix(spec.session_id, spec.generation,
+                                      spec.cutoff_runtime_sequence)
         try:
-            manifest = self.store.load_session_manifest(spec.session_id, spec.generation)
+            query_match_time_ns = prefix.clock_state.project(spec.query_monotonic_ns)
+            elixir = calculate_elixir(prefix.timeline.view, prefix.rules, prefix.cards,
+                                     query_match_time_ns)
+        except (ValueError, TypeError) as exc:
+            _fail("INVALID_QUERY", str(exc))
+        return ReplayResult(
+            prefix.decoded_records, prefix.clock_state, prefix.clock_revision,
+            prefix.timeline, elixir, query_match_time_ns, prefix.timeline.view.timeline_hash,
+            canonical_clock_hash(prefix.clock_state), spec.cutoff_runtime_sequence, (),
+        )
+
+    def validate_prefix(self, session_id: SessionId, generation: int,
+                        cutoff_runtime_sequence: int) -> None:
+        """Verify replay prerequisites and optional checkpoints without a time query."""
+        self._restore_prefix(session_id, generation, cutoff_runtime_sequence)
+
+    def _restore_prefix(self, session_id: SessionId, generation: int,
+                        cutoff_runtime_sequence: int) -> _RestoredPrefix:
+        _validate_prefix_scope(session_id, generation, cutoff_runtime_sequence)
+        try:
+            manifest = self.store.load_session_manifest(session_id, generation)
         except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as exc:
             _fail("CONFIG_MISMATCH", str(exc))
         if manifest is None:
@@ -103,14 +139,14 @@ class AuditReplay:
         })
         try:
             records = self.store.read_session(
-                spec.session_id, spec.generation, spec.cutoff_runtime_sequence)
+                session_id, generation, cutoff_runtime_sequence)
         except sqlite3.IntegrityError as exc:
             if "checksum mismatch" in str(exc):
                 _fail("CHECKSUM_MISMATCH", str(exc))
             _fail("INVALID_AUDIT_RECORD", str(exc))
         except (ValueError, TypeError, KeyError) as exc:
             _fail("INVALID_AUDIT_RECORD", str(exc))
-        if len(records) != spec.cutoff_runtime_sequence:
+        if len(records) != cutoff_runtime_sequence:
             _fail("SEQUENCE_GAP", "committed audit prefix is incomplete")
         decoded: list[object] = []
         timeline_facts: list[object] = []
@@ -175,18 +211,9 @@ class AuditReplay:
                 if fact.clock_hash != canonical_clock_hash(clock_state):
                     _fail("CLOCK_HASH_MISMATCH", "checkpoint Clock hash differs", expected_sequence)
         assert clock_state is not None and clock_revision is not None
-        if projection is None or projection.cutoff_runtime_sequence != spec.cutoff_runtime_sequence:
+        if projection is None or projection.cutoff_runtime_sequence != cutoff_runtime_sequence:
             projection = project_timeline(
-                timeline_facts, spec.cutoff_runtime_sequence, clock_model=clock_state,
+                timeline_facts, cutoff_runtime_sequence, clock_model=clock_state,
                 previous_projection=projection,
             )
-        try:
-            query_match_time_ns = clock_state.project(spec.query_monotonic_ns)
-            elixir = calculate_elixir(projection.view, rules, cards, query_match_time_ns)
-        except (ValueError, TypeError) as exc:
-            _fail("INVALID_QUERY", str(exc))
-        return ReplayResult(
-            tuple(decoded), clock_state, clock_revision, projection, elixir,
-            query_match_time_ns, projection.view.timeline_hash,
-            canonical_clock_hash(clock_state), spec.cutoff_runtime_sequence, (),
-        )
+        return _RestoredPrefix(tuple(decoded), clock_state, clock_revision, projection, rules, cards)

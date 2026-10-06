@@ -14,7 +14,7 @@ from cr_elixir_tracker.domain.ids import SessionId
 from cr_elixir_tracker.application.session_facts import CommandIntentFact, CommandCompletedFact
 from cr_elixir_tracker.persistence.audit import (
     AuditRecord, FrozenConfigBundle, SessionManifest, SessionEndManifest,
-    canonical_json_bytes, content_hash,
+    canonical_json_bytes, content_hash, _digest,
 )
 
 
@@ -196,8 +196,7 @@ class SQLiteAuditStore:
 
     def __init__(self, path: Path, connection: sqlite3.Connection,
                  profile: DurabilityProfile, *, readonly: bool, lock_handle=None,
-                 wait: Callable[[int], None] | None = None,
-                 submission_history_verified: bool = False) -> None:
+                 wait: Callable[[int], None] | None = None) -> None:
         self.path = path
         self._connection = connection
         self.profile = profile
@@ -208,7 +207,7 @@ class SQLiteAuditStore:
         self._wait = wait or (lambda milliseconds: time.sleep(milliseconds / 1000))
         self._submitted: dict[tuple[str, int], dict[UUID, tuple[object, ...]]] = {}
         self._last_enqueued: dict[tuple[str, int], int] = {}
-        self._submission_history_verified = submission_history_verified
+        self._verified_submission_sessions: set[tuple[str, int]] = set()
 
     @classmethod
     def open(cls, path: Path, profile: DurabilityProfile | None = None,
@@ -230,7 +229,6 @@ class SQLiteAuditStore:
                 _lock_file(handle)
             except (OSError, BlockingIOError) as exc:
                 raise RuntimeError("SQLite audit writer already owned for this database") from exc
-            new_database = not path.exists()
             connection = sqlite3.connect(path, timeout=profile.busy_timeout_ms / 1000,
                                          isolation_level=None)
             connection.row_factory = sqlite3.Row
@@ -246,8 +244,7 @@ class SQLiteAuditStore:
                 cls._create_schema(connection, profile.database_schema_version)
             elif version == 1:
                 cls._migrate_schema_1(connection)
-            return cls(path, connection, profile, readonly=False, lock_handle=handle, wait=wait,
-                       submission_history_verified=new_database)
+            return cls(path, connection, profile, readonly=False, lock_handle=handle, wait=wait)
         except BaseException:
             if connection is not None:
                 connection.close()
@@ -413,6 +410,7 @@ class SQLiteAuditStore:
         serialized = _canonical_text(document)
         key = (str(manifest.session_id), manifest.generation)
         connection = self._connection
+        fresh_history = False
         try:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
@@ -423,6 +421,12 @@ class SQLiteAuditStore:
                     raise sqlite3.IntegrityError("conflicting immutable session manifest")
                 self.load_session_manifest(manifest.session_id, manifest.generation)
             else:
+                # A new manifest must not bless orphan Audit recovered from an
+                # earlier process. Only a fresh session's submissions are known.
+                fresh_history = connection.execute(
+                    "SELECT 1 FROM audit_records WHERE session_id=? AND generation=? LIMIT 1",
+                    key,
+                ).fetchone() is None
                 snapshots = [(name, body, bundle.content_hashes[name])
                              for name, body in bundle.canonical_bodies.items()]
                 snapshots.append(("resource_manifest", bundle.resource_manifest,
@@ -449,9 +453,12 @@ class SQLiteAuditStore:
             if connection.in_transaction:
                 connection.execute("ROLLBACK")
             raise
+        if fresh_history:
+            self._verified_submission_sessions.add(key)
         return manifest
 
     def _load_snapshot(self, digest: str) -> dict[str, object]:
+        _digest(digest, "config snapshot hash")
         row = self._connection.execute(
             "SELECT schema_version,canonical_json FROM config_snapshots WHERE content_hash=?",
             (digest,),
@@ -483,6 +490,10 @@ class SQLiteAuditStore:
         hashes = document["config_hashes"]
         if not isinstance(hashes, dict):
             raise ValueError("invalid session manifest config hashes")
+        for name, digest in hashes.items():
+            _digest(digest, f"{name} config hash")
+        for name in ("resource_manifest_hash", "bundle_hash", "durability_profile_hash"):
+            _digest(document[name], name)
         resources = self._load_snapshot(document["resource_manifest_hash"])
         bodies = {name: self._load_snapshot(digest) for name, digest in hashes.items()}
         bundle = FrozenConfigBundle(1, bodies, hashes, resources,
@@ -632,6 +643,7 @@ class SQLiteAuditStore:
 
     def append(self, batch: Sequence[AuditRecord]) -> AppendReceipt:
         self._require_writer()
+        batch = tuple(batch)
         if not batch or len(batch) > self.profile.max_batch_records:
             raise ValueError("batch must contain 1..max_batch_records audit records")
         if not all(type(record) is AuditRecord for record in batch):
@@ -643,7 +655,6 @@ class SQLiteAuditStore:
         for record in batch:
             if not record.verify_checksum():
                 raise sqlite3.IntegrityError(f"checksum mismatch for record {record.record_id}")
-        self._record_post_end_submission(batch)
         key = (str(first.session_id), first.generation)
         submitted = self._submitted.setdefault(key, {})
         pending_values: dict[UUID, tuple[object, ...]] = {}
@@ -661,6 +672,10 @@ class SQLiteAuditStore:
                                            record.runtime_sequence)
         for attempt in range(1, self.profile.max_attempts + 1):
             try:
+                # Account for accepted immutable intent before any fallible I/O.
+                # Its watermark/backlog already revokes in-process clean status;
+                # only a successful invalidation write supplies crash evidence.
+                self._record_post_end_submission(batch)
                 new_records, duplicates = self._append_transaction(batch)
                 for record in batch:
                     if submitted.get(record.record_id) == pending_values[record.record_id]:
@@ -760,7 +775,7 @@ class SQLiteAuditStore:
             max(durable_max, self._last_enqueued.get(key, 0)),
             self._contiguous_watermark(session_id, generation),
             len(self._submitted.get(key, {})),
-            self._submission_history_verified,
+            key in self._verified_submission_sessions,
         )
 
     def read_raw_session(self, session_id: SessionId, generation: int,
@@ -799,27 +814,25 @@ class SQLiteAuditStore:
         ))
 
     def get_command_result(self, session_id: SessionId, generation: int,
-                           command_id: str) -> object | None:
-        """Return Audit-backed result; None means no evidence, incomplete raises."""
+                           command_id: str, *,
+                           cutoff_runtime_sequence: int | None = None) -> object | None:
+        """Return a scoped Audit-backed result, cross-checking any derived cache."""
         self._require_open()
         row = self._connection.execute(
             "SELECT schema_version,result_json FROM processed_commands WHERE session_id=? "
             "AND generation=? AND command_id=?", (str(session_id), generation, command_id),
         ).fetchone()
         if row is None:
-            markers = self._connection.execute(
-                "SELECT * FROM audit_records WHERE session_id=? "
-                "AND generation=? AND source_command_id=? ORDER BY runtime_sequence",
-                (str(session_id), generation, command_id),
-            ).fetchall()
-            if not markers:
+            records = self._read_command_records(session_id, generation, command_id,
+                                                 cutoff_runtime_sequence)
+            if not records:
                 return None
-            records = [_row_to_record(marker) for marker in markers]
             completions = [record for record in records
                            if record.record_type == "CommandCompletedFact"]
             if len(completions) == 1:
                 return self._verified_command_completion(
-                    session_id, generation, command_id, completions[0].record_id)
+                    session_id, generation, command_id, completions[0].record_id,
+                    cutoff_runtime_sequence=cutoff_runtime_sequence)
             if len(completions) > 1:
                 raise sqlite3.IntegrityError("multiple command completion Audit records")
             raise IncompleteCommandError(f"command {command_id} is incomplete in Audit")
@@ -829,22 +842,34 @@ class SQLiteAuditStore:
         if not isinstance(cached, dict) or set(cached) != {"completion_record_id", "result"}:
             raise sqlite3.IntegrityError("invalid derived command cache")
         result = self._verified_command_completion(
-            session_id, generation, command_id, UUID(cached["completion_record_id"]))
+            session_id, generation, command_id, UUID(cached["completion_record_id"]),
+            cutoff_runtime_sequence=cutoff_runtime_sequence)
         if result != cached["result"]:
             raise sqlite3.IntegrityError("derived command result differs from Audit")
         return result
 
+    def _read_command_records(self, session_id: SessionId, generation: int, command_id: str,
+                               cutoff_runtime_sequence: int | None) -> tuple[AuditRecord, ...]:
+        if cutoff_runtime_sequence is not None and (type(cutoff_runtime_sequence) is not int
+                                                    or cutoff_runtime_sequence < 0):
+            raise ValueError("cutoff_runtime_sequence must be non-negative")
+        sql = ("SELECT * FROM audit_records WHERE session_id=? AND generation=? "
+               "AND source_command_id=?")
+        params: tuple[object, ...] = (str(session_id), generation, command_id)
+        if cutoff_runtime_sequence is not None:
+            sql += " AND runtime_sequence<=?"
+            params += (cutoff_runtime_sequence,)
+        sql += " ORDER BY runtime_sequence"
+        return tuple(_row_to_record(row) for row in self._connection.execute(sql, params))
+
     def _verified_command_completion(self, session_id: SessionId, generation: int,
-                                     command_id: str, completion_record_id: UUID) -> object:
+                                     command_id: str, completion_record_id: UUID, *,
+                                     cutoff_runtime_sequence: int | None = None) -> object:
         """Audit alone supplies command intent, all generated rows, and result."""
         from cr_elixir_tracker.persistence.codec import build_default_codec
 
-        rows = self._connection.execute(
-            "SELECT * FROM audit_records WHERE session_id=? AND generation=? "
-            "AND source_command_id=? ORDER BY runtime_sequence",
-            (str(session_id), generation, command_id),
-        ).fetchall()
-        records = [_row_to_record(row) for row in rows]
+        records = self._read_command_records(session_id, generation, command_id,
+                                             cutoff_runtime_sequence)
         codec = build_default_codec()
         intents = [record for record in records if record.record_type == "CommandIntentFact"]
         completions = [record for record in records if record.record_type == "CommandCompletedFact"]
