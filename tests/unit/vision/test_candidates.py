@@ -41,7 +41,7 @@ def test_static_new_birth_accumulates_presence_finalizes_once_then_rearms():
     update(tracker, 300, unit, blank)
     outputs = update(tracker, 380, blank, blank)
     assert tracker.is_armed
-    assert any(o.kind == "ARMED" for o in outputs)
+    assert any(o.kind == "REARMED" for o in outputs)
 
 
 def test_noise_cancels_and_rearms_without_event():
@@ -192,6 +192,54 @@ def test_disappearing_lookalike_does_not_steal_stationary_survivor():
     result, = finals(outputs)
     assert result.bounds.x == 30
     assert any(o.kind == "CANCELLED" and o.bounds.x == 10 for o in outputs)
+
+
+def test_tolerated_appearance_change_keeps_nearer_independent_identity():
+    tracker = CandidateTracker(CandidateConfig(association_radius_px=32))
+    both = scene((10, 10, 180), (30, 10, 180))
+    changed = scene((10, 10, 185), (30, 10, 180))
+    outputs = list(update(tracker, 0, scene(), both))
+    for t in (40, 80, 120):
+        outputs.extend(update(tracker, t, both if t == 40 else changed, changed))
+    assert {o.bounds.x for o in finals(outputs)} == {10, 30}
+    assert not any(o.kind == "CANCELLED" for o in outputs)
+
+
+def test_two_same_appearance_tracks_moving_together_use_alternative_matches():
+    tracker = CandidateTracker(CandidateConfig())
+    both = scene((10, 10, 180), (30, 10, 180))
+    moved = scene((24, 10, 180), (44, 10, 180))
+    outputs = list(update(tracker, 0, scene(), both))
+    outputs.extend(update(tracker, 40, both, moved))
+    outputs.extend(update(tracker, 80, moved, moved))
+    assert {o.bounds.x for o in finals(outputs)} == {24, 44}
+    assert len({o.candidate_id for o in finals(outputs)}) == 2
+    assert not any(o.kind == "CANCELLED" for o in outputs)
+
+
+def test_equal_minimum_recommended_maximum_window_allows_success_at_deadline():
+    tracker = CandidateTracker(CandidateConfig(
+        recommended_window_ns=80 * MS, maximum_window_ns=80 * MS,
+    ))
+    unit = scene((10, 10, 180))
+    outputs = list(update(tracker, 0, scene(), unit))
+    outputs.extend(update(tracker, 40, unit, unit))
+    outputs.extend(update(tracker, 80, unit, unit))
+    result, = finals(outputs)
+    assert result.captured_at_monotonic_ns == 80 * MS
+    assert result.observed_evidence_ns == 80 * MS
+    assert not any(o.kind == "CANCELLED" for o in outputs)
+
+
+def test_touching_birth_component_preserves_unresolved_multiplicity_diagnostic():
+    tracker = CandidateTracker(CandidateConfig())
+    touching = scene((10, 10, 180), (16, 10, 180))
+    outputs = list(update(tracker, 0, scene(), touching))
+    outputs.extend(update(tracker, 40, touching, touching))
+    outputs.extend(update(tracker, 80, touching, touching))
+    assert len(finals(outputs)) == 1
+    assert all(o.diagnostics["proposal_basis"] == "single_connected_component" for o in outputs)
+    assert all(o.diagnostics["multiplicity"] == "unresolved" for o in outputs)
 
 
 def test_new_birth_moves_while_accumulating_without_resetting_onset():

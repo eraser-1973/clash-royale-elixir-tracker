@@ -27,7 +27,7 @@ class CandidateConfig:
     add no observed evidence; cancel_gap terminates an accumulating candidate.
     Early finalize needs minimum_window AND stable_duration observed evidence;
     otherwise recommended_window and minimum observed evidence are required.
-    maximum_window is a deadline, never permission to finalize weak evidence.
+    maximum_window is an inclusive deadline, never permission to finalize weak evidence.
     """
 
     onset_confirmation_ns: int = 40_000_000
@@ -165,15 +165,60 @@ class CandidateTracker:
         # SQDIFF has floating-point roundoff even for exact uint8 matches.
         return np.sqrt(np.maximum(scores, 0) / patch.size), x, y
 
-    def _locate(self, image: np.ndarray, track: _Track) -> tuple[Rect, float] | None:
+    def _locations(self, image: np.ndarray, track: _Track) -> tuple[tuple[Rect, float], ...]:
         scores, x, y = self._matches(image, track.patch, track.bounds)
         rows, cols = np.where(scores <= self.config.appearance_rmse)
-        if not rows.size:
-            return None
         distances = (cols + x - track.bounds.x) ** 2 + (rows + y - track.bounds.y) ** 2
-        order = np.lexsort((cols, rows, distances, scores[rows, cols]))
-        row, col = int(rows[order[0]]), int(cols[order[0]])
-        return Rect(x + col, y + row, track.bounds.width, track.bounds.height), float(scores[row, col])
+        order = np.lexsort((cols, rows, scores[rows, cols], distances))
+        return tuple(
+            (Rect(x + int(cols[k]), y + int(rows[k]), track.bounds.width, track.bounds.height),
+             float(scores[rows[k], cols[k]])) for k in order
+        )
+
+    def _associate(self, image: np.ndarray) -> tuple[list[tuple[Rect, float] | None], set[int]]:
+        options = [self._locations(image, track) for track in self._tracks]
+        assigned: list[tuple[Rect, float] | None] = [None] * len(options)
+        ambiguous: set[int] = set()
+
+        def distance(i: int, bounds: Rect) -> int:
+            old = self._tracks[i].bounds
+            return (bounds.x - old.x) ** 2 + (bounds.y - old.y) ** 2
+
+        def place(i: int, visited: set[int], reserved: tuple[Rect, ...]) -> bool:
+            if i in visited:
+                return False
+            visited.add(i)
+            for option in options[i]:
+                bounds = option[0]
+                if any(_overlap(bounds, rect) for rect in reserved):
+                    continue
+                conflicts = [j for j, other in enumerate(assigned)
+                             if j != i and other is not None and _overlap(bounds, other[0])]
+                if not conflicts:
+                    assigned[i] = option
+                    return True
+                if len(conflicts) == 1 and place(conflicts[0], visited, reserved + (bounds,)):
+                    assigned[i] = option
+                    return True
+            return False
+
+        # Closest tracks own scarce observations first. An augmenting path can
+        # move an owner to another admissible location so no valid alternative
+        # is discarded merely because an earlier track claimed its first choice.
+        order = sorted((i for i in range(len(options)) if options[i]),
+                       key=lambda i: (distance(i, options[i][0][0]), options[i][0][1], i))
+        for i in order:
+            place(i, set(), ())
+        for i in order:
+            if assigned[i] is not None:
+                continue
+            for bounds, _ in options[i]:
+                conflicts = [j for j, other in enumerate(assigned)
+                             if other is not None and _overlap(bounds, other[0])]
+                for j in conflicts:
+                    if len(conflicts) > 1 or distance(i, bounds) == distance(j, assigned[j][0]):
+                        ambiguous.update((i, j))
+        return assigned, ambiguous
 
     def _was_present(self, evidence: ChangeEvidence, patch: np.ndarray, bounds: Rect) -> bool:
         scores, x, y = self._matches(evidence.previous_gray, patch, bounds)
@@ -217,7 +262,9 @@ class CandidateTracker:
             track.last_present - track.onset, track.observed, track.bounds, track.patch,
             score, MappingProxyType({"reason": reason, "ambiguity": track.ambiguity,
                                      "max_sampling_gap_ns": track.max_gap,
-                                     "onset_confirmed": track.observed >= c.onset_confirmation_ns}),
+                                     "onset_confirmed": track.observed >= c.onset_confirmation_ns,
+                                     "proposal_basis": "single_connected_component",
+                                     "multiplicity": "unresolved"}),
         )
 
     def update(self, captured_at_ns: int, evidence: ChangeEvidence) -> tuple[CandidateOutcome, ...]:
@@ -233,22 +280,7 @@ class CandidateTracker:
         interval = 0 if self._last_capture is None else now - self._last_capture
         gap = interval > c.max_sampling_gap_ns
         duration = 0 if gap else interval
-        locations = [self._locate(evidence.current_gray, t) for t in self._tracks]
-        ambiguous = set()
-        for i, first in enumerate(locations):
-            for j in range(i):
-                second = locations[j]
-                if locations[i] is None or second is None or not _overlap(first[0], second[0]):
-                    continue
-                a, b = self._tracks[i].bounds, self._tracks[j].bounds
-                distance_i = (first[0].x - a.x) ** 2 + (first[0].y - a.y) ** 2
-                distance_j = (second[0].x - b.x) ** 2 + (second[0].y - b.y) ** 2
-                if distance_i == distance_j:
-                    ambiguous.update((i, j))
-                else:
-                    # One-to-one ownership: a disappearing lookalike must not
-                    # steal the patch of a closer, still-present identity.
-                    locations[i if distance_i > distance_j else j] = None
+        locations, ambiguous = self._associate(evidence.current_gray)
         outputs: list[CandidateOutcome] = []
         tracks: list[_Track] = []
         occupied: list[Rect] = []
@@ -269,6 +301,10 @@ class CandidateTracker:
                             max_gap=max(old.max_gap, interval if gap else 0),
                             ambiguity=old.ambiguity or i in ambiguous)
             if old.state == "ACCUMULATING":
+                can_finalize = (present and observed >= c.minimum_window_ns
+                                and now - old.onset <= c.maximum_window_ns
+                                and (stable >= c.stable_duration_ns
+                                     or now - old.onset >= c.recommended_window_ns))
                 reason = None
                 if i in ambiguous:
                     reason = "ambiguous_association"
@@ -276,14 +312,13 @@ class CandidateTracker:
                     reason = "sampling_gap"
                 elif not present and now - old.last_present >= c.cancel_timeout_ns:
                     reason = "evidence_lost"
-                elif now - old.onset >= c.maximum_window_ns:
+                elif now - old.onset >= c.maximum_window_ns and not can_finalize:
                     reason = "maximum_window"
                 if reason:
                     outputs.append(self._outcome(track, "CANCELLED", now, reason))
                     track = replace(track, state="SUPPRESSED")
                     outputs.append(self._outcome(track, "SUPPRESSED", now, reason))
-                elif (present and observed >= c.minimum_window_ns
-                      and (stable >= c.stable_duration_ns or now - old.onset >= c.recommended_window_ns)):
+                elif can_finalize:
                     outputs.append(self._outcome(track, "FINALIZED", now, "presence_confirmed"))
                     track = replace(track, state="SUPPRESSED", quiet_duration=0)
                     outputs.append(self._outcome(track, "SUPPRESSED", now, "finalized"))
@@ -291,7 +326,7 @@ class CandidateTracker:
                     outputs.append(self._outcome(track, "ACCUMULATING", now, "presence" if present else "missing"))
             elif old.state == "SUPPRESSED" and track.quiet_duration >= c.rearm_dwell_ns:
                 track = replace(track, state="ARMED")
-                outputs.append(self._outcome(track, "ARMED", now, "low_change_dwell"))
+                outputs.append(self._outcome(track, "REARMED", now, "low_change_dwell"))
             if track.state != "ARMED" or present:
                 tracks.append(track)
 
