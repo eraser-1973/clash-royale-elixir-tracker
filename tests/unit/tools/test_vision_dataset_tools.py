@@ -156,6 +156,49 @@ def test_different_annotations_of_same_decoded_frame_cannot_cross_splits(corpus)
     assert "FRAME_SPLIT_LEAKAGE" in validate_manifest(manifest, output).error_codes
 
 
+@pytest.mark.parametrize("use_timestamp_fallback", [False, True])
+def test_different_rois_of_same_source_frame_cannot_cross_splits(corpus, use_timestamp_fallback):
+    manifest, output, video, *_ = corpus
+    manifest["profile"]["rois"]["other"] = {"x": 32, "y": 10, "width": 20, "height": 16}
+    profile_hash = canonical_hash(manifest["profile"])
+    manifest["profile_hash"] = profile_hash
+    for sample in manifest["samples"]:
+        sample["profile_hash"] = profile_hash
+        if use_timestamp_fallback:
+            sample.pop("decoded_frame_index")
+    assert validate_manifest(manifest, output).valid
+    heldout = manifest["samples"][8]
+    heldout.update(roi="other", source_timestamp_ms=0, decoded_timestamp_ms=0)
+    if not use_timestamp_fallback:
+        heldout["decoded_frame_index"] = 0
+    capture = cv2.VideoCapture(str(video))
+    success, frame = capture.read()
+    capture.release()
+    assert success
+    ok, encoded = cv2.imencode(".png", frame[10:26, 32:52])
+    assert ok
+    payload = encoded.tobytes()
+    (output / heldout["path"]).write_bytes(payload)
+    heldout["sha256"] = sha256(payload).hexdigest()
+    assert heldout["sha256"] != manifest["samples"][0]["sha256"]
+    report = validate_manifest(manifest, output)
+    assert report.error_codes == ("FRAME_SPLIT_LEAKAGE",)
+    assert not report.valid
+
+
+def test_extractor_preflight_rejects_cross_roi_source_timestamp_leakage(corpus, tmp_path):
+    _, _, video, _, annotations = corpus
+    changed = copy.deepcopy(annotations)
+    changed["profile"]["rois"]["other"] = {"x": 32, "y": 10, "width": 20, "height": 16}
+    changed["samples"][8].update(roi="other", timestamp_ms=0)
+    path = tmp_path / "cross-roi.yaml"
+    path.write_text(yaml.safe_dump(changed), encoding="utf-8")
+    output = tmp_path / "cross-roi-output"
+    with pytest.raises(ValueError, match="FRAME_SPLIT_LEAKAGE"):
+        extract_patches(path, video, output)
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("path", ["C:/outside.png", "/outside.png", "patches\\p0.png",
                                   "patches/./p0.png", "patches//p0.png", "patches/p0.jpg"])
 def test_validator_rejects_unsafe_or_non_png_paths(corpus, path):

@@ -204,15 +204,16 @@ def _metadata_errors(manifest: Mapping, *, check_image_duplicates: bool = True) 
                 error("INVALID_DECODE_METADATA", f"{name}: decoded_frame_shape")
         if check_image_duplicates and _digest(sample.get("sha256")):
             groups["image"].setdefault(sample["sha256"], set()).add(split)
-        if _text(sid) and _number(timestamp) and _text(roi):
-            # Decoded frame identity catches different seek times resolving to one frame.
+        if _text(sid) and _number(timestamp):
+            # All crops of a source frame share context, regardless of ROI.
+            # Decoded identity also catches different seeks resolving to one frame.
             position = sample.get("decoded_frame_index")
             if type(position) is not int:
                 position = timestamp
             source_hash = sources.get(sid, {}).get("video_sha256", sid)
             if not _digest(source_hash):
                 source_hash = sid
-            groups["frame"].setdefault((source_hash, position, roi), set()).add(split)
+            groups["frame"].setdefault((source_hash, position), set()).add(split)
     if coverage != set(labels) or not labels:
         error("MISSING_CARD_COVERAGE", "every declared card needs a positive sample")
     if negative_coverage != NEGATIVE_LABELS:
