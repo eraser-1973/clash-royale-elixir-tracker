@@ -149,6 +149,33 @@ def test_visible_finalized_entity_rearms_and_moves_without_duplicate(setup):
     assert len(results) == 1
 
 
+def test_rearmed_card_replacement_reaches_public_output_as_uncertainty(setup):
+    # Replacing card_0 with a persistent card_1 texture must leave an observable
+    # diagnosis, even when the next frames are static and have no components.
+    first, replacement = setup[3][:2]
+    p = pipeline(setup)
+    initial = run(p, [frame(0), *[frame(t, (10, 10, first))
+                                for t in (40, 80, 120, 160, 200, 240)]])
+    original, = initial
+    assert original.predicted_card_id == "card_0"
+    changed = p.process(frame(280, (10, 10, replacement)))
+    result, = changed
+    assert result.lifecycle_outcome == "CANCELLED"
+    assert result.candidate_id != original.candidate_id
+    assert result.predicted_card_id is None
+    assert result.event_confidence == result.card_confidence == result.combined_confidence == 0
+    assert result.top_scores == ()
+    assert result.candidate_onset_monotonic_ns == 280 * MS
+    assert result.diagnostics["candidate"]["reason"] == "released_region_change"
+    assert result.diagnostics["candidate"]["ambiguity"]
+    assert result.diagnostics["candidate_first_frame"]["frame_id"] == "frame-280"
+    assert result.diagnostics["bounds_roi"] == {"x": 10, "y": 10, "width": 12, "height": 12}
+    assert result.diagnostics["recognition"]["reason"] == "not_finalized"
+    assert result.diagnostics["stage_durations_ns"]["recognize"] == 0
+    assert run(p, [frame(t, (10, 10, replacement)) for t in (320, 360, 400)]) == []
+    assert p.retained_patch_count == 0
+
+
 def test_small_gap_excludes_unobserved_duration_and_records_sequence_loss(setup):
     patch = setup[3][0]
     config = CandidateConfig(max_sampling_gap_ns=50 * MS, cancel_gap_ns=200 * MS)

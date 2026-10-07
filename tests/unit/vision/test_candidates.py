@@ -122,6 +122,30 @@ def test_finalized_entity_can_move_after_rearm_without_duplicate():
     assert len(finals(outputs)) == 1
 
 
+def test_rearmed_region_replacement_reports_uncertainty_and_retains_static_identity():
+    # A retired track must not silently consume the replacement's only changed
+    # frame; a large appearance change is not proof of a second deployment.
+    tracker = CandidateTracker(CandidateConfig())
+    first, replacement = scene((10, 10, 100)), scene((10, 10, 230))
+    initial = list(update(tracker, 0, scene(), first))
+    for t in (40, 80, 120, 160, 200):
+        initial.extend(update(tracker, t, first, first))
+    original, = finals(initial)
+    assert any(o.kind == "REARMED" for o in initial)
+    changed = update(tracker, 240, first, replacement)
+    cancelled, = [o for o in changed if o.kind == "CANCELLED"]
+    assert cancelled.candidate_id != original.candidate_id
+    assert cancelled.candidate_onset_monotonic_ns == 240 * MS
+    assert cancelled.diagnostics["reason"] == "released_region_change"
+    assert cancelled.diagnostics["ambiguity"]
+    assert cancelled.event_confidence == 0
+    assert np.all(cancelled.patch == 230)
+    assert tracker.track_count == 1
+    later = [o for t in (280, 320, 360) for o in update(tracker, t, replacement, replacement)]
+    assert not any(o.kind in ("ACCUMULATING", "FINALIZED", "CANCELLED") for o in later)
+    assert tracker.track_count == 1
+
+
 def test_small_sampling_gap_does_not_count_unobserved_time():
     tracker = CandidateTracker(CandidateConfig(max_sampling_gap_ns=50 * MS, cancel_gap_ns=200 * MS))
     blank, unit = scene(), scene((10, 10, 180))

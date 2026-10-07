@@ -167,12 +167,17 @@ def change_evidence(
     component_count, labels, stats, _ = cv2.connectedComponentsWithStats(
         changed.astype(np.uint8), connectivity=8,
     )
+    # One label-indexed reduction keeps magnitude work O(pixels + components),
+    # including dense speckles that the tracker will later reject by size.
+    magnitude_sums = (np.bincount(labels.ravel(), weights=difference.ravel(),
+                                  minlength=component_count)
+                      if component_count > 1 else ())
     components = tuple(
         ChangeComponent(
             int(stats[label, cv2.CC_STAT_LEFT]), int(stats[label, cv2.CC_STAT_TOP]),
             int(stats[label, cv2.CC_STAT_WIDTH]), int(stats[label, cv2.CC_STAT_HEIGHT]),
             int(stats[label, cv2.CC_STAT_AREA]),
-            float(np.mean(difference[labels == label])),
+            float(magnitude_sums[label] / stats[label, cv2.CC_STAT_AREA]),
         )
         for label in range(1, component_count)
     )

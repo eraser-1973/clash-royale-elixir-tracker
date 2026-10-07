@@ -142,6 +142,9 @@ class CandidateTracker:
     regions may start even while other slots accumulate or remain suppressed.
     Rearmed but still visible identities stay tracked until they disappear;
     exceeding capacity reports suppression rather than evicting live identities.
+    A changed component replacing a just-lost rearmed identity is cancelled with
+    ambiguity and retained in suppression: appearance alone cannot distinguish
+    a deployment from animation, but that uncertainty must remain observable.
     """
 
     def __init__(self, config: CandidateConfig):
@@ -322,11 +325,11 @@ class CandidateTracker:
         outputs: list[CandidateOutcome] = []
         tracks: list[_Track] = []
         occupied: list[Rect] = []
+        released: list[Rect] = []
         for i, old in enumerate(self._tracks):
             location = locations[i]
             present = location is not None
             bounds = old.bounds if location is None else location[0]
-            occupied.append(bounds)
             local_change = float(np.mean(_crop(evidence.changed_mask, bounds)))
             quiet = not present or local_change <= c.rearm_changed_ratio
             observed = old.observed + (duration if present and old.present and i not in ambiguous else 0)
@@ -370,6 +373,9 @@ class CandidateTracker:
                 outputs.append(self._outcome(track, "REARMED", now, "low_change_dwell"))
             if track.state != "ARMED" or present:
                 tracks.append(track)
+                occupied.append(bounds)
+            elif old.present:
+                released.append(old.bounds)
 
         for component in sorted(evidence.components, key=lambda v: (v.y, v.x, v.width, v.height)):
             bounds = Rect(component.x, component.y, component.width, component.height)
@@ -383,6 +389,17 @@ class CandidateTracker:
             owned = np.frombuffer(patch.tobytes(), dtype=np.uint8).reshape(patch.shape)
             track = _Track(f"candidate-{self._next_id}", "ACCUMULATING", now, now, bounds, owned)
             self._next_id += 1
+            if any(_overlap(bounds, previous) for previous in released):
+                # Preserve the replacement appearance so static follow-up or
+                # its motion cannot silently re-enter as a confident birth.
+                track = replace(track, state="SUPPRESSED", ambiguity=True,
+                                max_gap=interval if gap else 0)
+                outputs.append(self._outcome(track, "CANCELLED", now, "released_region_change"))
+                outputs.append(self._outcome(track, "SUPPRESSED", now, "released_region_change"))
+                if len(tracks) < c.max_tracks:
+                    tracks.append(track)
+                    occupied.append(bounds)
+                continue
             if len(tracks) >= c.max_tracks:
                 outputs.append(self._outcome(track, "SUPPRESSED", now, "capacity"))
                 continue

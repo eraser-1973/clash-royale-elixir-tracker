@@ -206,14 +206,21 @@ def _metadata_errors(manifest: Mapping, *, check_image_duplicates: bool = True) 
             groups["image"].setdefault(sample["sha256"], set()).add(split)
         if _text(sid) and _number(timestamp):
             # All crops of a source frame share context, regardless of ROI.
-            # Decoded identity also catches different seeks resolving to one frame.
-            position = sample.get("decoded_frame_index")
-            if type(position) is not int:
-                position = timestamp
+            # Always retain requested time when decode metadata is optional.
+            # Typed decoded identities also catch different seeks resolving to
+            # one frame without comparing a frame ordinal with milliseconds.
             source_hash = sources.get(sid, {}).get("video_sha256", sid)
             if not _digest(source_hash):
                 source_hash = sid
-            groups["frame"].setdefault((source_hash, position), set()).add(split)
+            identities = [("requested_timestamp_ms", timestamp)]
+            decoded_index = sample.get("decoded_frame_index")
+            if type(decoded_index) is int and decoded_index >= 0:
+                identities.append(("decoded_frame_index", decoded_index))
+            decoded_timestamp = sample.get("decoded_timestamp_ms")
+            if _number(decoded_timestamp):
+                identities.append(("decoded_timestamp_ms", decoded_timestamp))
+            for namespace, position in identities:
+                groups["frame"].setdefault((source_hash, namespace, position), set()).add(split)
     if coverage != set(labels) or not labels:
         error("MISSING_CARD_COVERAGE", "every declared card needs a positive sample")
     if negative_coverage != NEGATIVE_LABELS:

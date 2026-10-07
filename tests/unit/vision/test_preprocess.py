@@ -107,6 +107,36 @@ def test_change_evidence_uses_strict_threshold_and_accepts_preprocessed_inputs()
     assert evidence.mean_magnitude == 20
 
 
+def test_many_component_magnitudes_do_not_rescan_all_labels_per_component(monkeypatch) -> None:
+    # Reintroducing difference[labels == label] must exceed this scan budget.
+    # Keep the actual OpenCV labelling and pixels; only count ndarray comparisons
+    # to make the complexity regression independent of machine timing.
+    full_roi_scans = []
+
+    class CountedLabels(np.ndarray):
+        def __eq__(self, other):
+            full_roi_scans.append(self.size)
+            return super().__eq__(other)
+
+    connected = cv2.connectedComponentsWithStats
+
+    def counted_connected(*args, **kwargs):
+        count, labels, stats, centroids = connected(*args, **kwargs)
+        return count, labels.view(CountedLabels), stats, centroids
+
+    monkeypatch.setattr(cv2, "connectedComponentsWithStats", counted_connected)
+    previous = np.zeros((128, 128), dtype=np.uint8)
+    current = previous.copy()
+    current[::8, ::8] = 40
+    current[4::8, 4::8] = 80
+    evidence = change_evidence(previous, current, None)
+
+    assert len(evidence.components) == 512
+    assert sum(c.pixel_count for c in evidence.components) == 512
+    assert sorted(c.mean_magnitude for c in evidence.components) == [40.0] * 256 + [80.0] * 256
+    assert sum(full_roi_scans) <= 2 * current.size
+
+
 def test_change_evidence_rejects_invalid_shapes_mask_and_threshold() -> None:
     image = np.zeros((3, 3), dtype=np.uint8)
     with pytest.raises(ValueError):

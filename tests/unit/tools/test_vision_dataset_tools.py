@@ -199,6 +199,46 @@ def test_extractor_preflight_rejects_cross_roi_source_timestamp_leakage(corpus, 
     assert not output.exists()
 
 
+@pytest.mark.parametrize("identity", ["requested", "decoded_timestamp", "decoded_index", "different_units"])
+def test_cross_roi_frame_identities_with_optional_decode_metadata(corpus, identity):
+    # Identity must survive optional fields; ordinals and milliseconds must never
+    # alias. Real different crop bytes prevent image-duplicate checks masking it.
+    manifest, output, video, *_ = corpus
+    manifest["profile"]["rois"]["other"] = {"x": 32, "y": 10, "width": 20, "height": 16}
+    profile_hash = canonical_hash(manifest["profile"])
+    manifest["profile_hash"] = profile_hash
+    for sample in manifest["samples"]:
+        sample["profile_hash"] = profile_hash
+    train, heldout = manifest["samples"][3], manifest["samples"][8]
+    train["decoded_timestamp_ms"] = 300  # explicit equal decode identity, no backend roundoff
+    heldout.update(roi="other", source_timestamp_ms=350)
+    heldout.pop("decoded_frame_index")
+    heldout.pop("decoded_timestamp_ms")
+    if identity == "requested":
+        heldout["source_timestamp_ms"] = 300
+    elif identity == "decoded_timestamp":
+        heldout["decoded_timestamp_ms"] = 300
+    elif identity == "decoded_index":
+        heldout["decoded_frame_index"] = 3
+    else:
+        heldout["source_timestamp_ms"] = 3  # distinct from frame ordinal 3
+    capture = cv2.VideoCapture(str(video))
+    capture.set(cv2.CAP_PROP_POS_MSEC, 300)
+    success, image = capture.read()
+    capture.release()
+    assert success
+    ok, encoded = cv2.imencode(".png", image[10:26, 32:52])
+    assert ok
+    payload = encoded.tobytes()
+    (output / heldout["path"]).write_bytes(payload)
+    heldout["sha256"] = sha256(payload).hexdigest()
+    assert heldout["sha256"] != train["sha256"]
+    assert heldout["match_id"] != train["match_id"]
+    assert heldout["session_id"] != train["session_id"]
+    report = validate_manifest(manifest, output)
+    assert report.error_codes == (() if identity == "different_units" else ("FRAME_SPLIT_LEAKAGE",))
+
+
 @pytest.mark.parametrize("path", ["C:/outside.png", "/outside.png", "patches\\p0.png",
                                   "patches/./p0.png", "patches//p0.png", "patches/p0.jpg"])
 def test_validator_rejects_unsafe_or_non_png_paths(corpus, path):
