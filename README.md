@@ -22,7 +22,7 @@ Automatically estimate the opponent's Elixir from a Clash Royale game window on 
    New-Item -ItemType Directory -Force models
    ```
 
-2. Download [detector1_v0.7.13.pt](https://drive.google.com/file/d/1DMD-EYXa1qn8lN4JjPQ7UIuOMwaqS5w_/view?usp=drive_link) and [detector2_v0.7.13.pt](https://drive.google.com/file/d/1yEq-6liLhs_pUfipJM1E-tMj6l4FSbxD/view?usp=drive_link) and place both files under `models/`. Keep the filenames shown above. The detectors are published by [wty-yy](https://github.com/wty-yy), and the vendored inference code includes its [MIT license](src/cr_tracker/LICENSE).
+2. Download [detector1_v0.7.13.pt](https://drive.google.com/file/d/1DMD-EYXa1qn8lN4JjPQ7UIuOMwaqS5w_/view?usp=drive_link) and [detector2_v0.7.13.pt](https://drive.google.com/file/d/1yEq-6liLhs_pUfipJM1E-tMj6l4FSbxD/view?usp=drive_link) and place both files under `models/`. Keep the filenames shown above.
 
 3. Open the game client in a supported window size, **675 × 1200** or **1920 × 1200** with the game centered in the letterbox. Start cr-tracker from the repository root.
 
