@@ -1,4 +1,4 @@
-"""cr-tracker inference using wty-yy’s two published v0.7.13 detectors."""
+
 
 from dataclasses import dataclass
 from hashlib import file_digest
