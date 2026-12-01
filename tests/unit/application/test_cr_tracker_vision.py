@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from cr_elixir_tracker.application.katacr_vision import KataCRPipeline, Unit
+from cr_elixir_tracker.application.cr_tracker_vision import CRTrackerPipeline, Unit
 from cr_elixir_tracker.application.live_vision import LiveVision, PROFILES
 from cr_elixir_tracker.capture.client import ClientFrame
 
@@ -20,7 +20,7 @@ GANG = (*GOBLINS[:3], Unit("spear-goblin", 1, .9, (231, 239, 250, 274)))
 
 
 def drive(hits, **kwargs):
-    pipeline = KataCRPipeline(PROFILES[675, 1200], lambda _: next(hits, ()), **kwargs)
+    pipeline = CRTrackerPipeline(PROFILES[675, 1200], lambda _: next(hits, ()), **kwargs)
     live = LiveVision(pipeline, "match", 1, frame(0).captured_ns)
     events = []
     for index in range(24):
@@ -29,13 +29,13 @@ def drive(hits, **kwargs):
     return events
 
 
-def test_katacr_charges_confirmed_new_opponent_deployment_once():
+def test_cr_tracker_charges_confirmed_new_opponent_deployment_once():
     events = drive(iter([(), (CLOCK,), (CLOCK, GIANT), (CLOCK, GIANT), (GIANT,)]))
     assert [event.card_id for event in events] == ["giant"]
     assert events[0].match_time_ns == 120_000_000
 
 
-def test_katacr_ignores_visible_units_without_new_spawn_cue_and_blue_units():
+def test_cr_tracker_ignores_visible_units_without_new_spawn_cue_and_blue_units():
     blue = replace(GIANT, side=0)
     events = drive(iter([(GIANT,), (GIANT,), (), (CLOCK, blue), (CLOCK, blue)]))
     assert not events
@@ -47,13 +47,13 @@ def test_two_nearby_clock_detections_cannot_both_charge_one_unit():
     assert [event.card_id for event in events] == ["giant"]
 
 
-def test_katacr_waits_for_deployment_animation_and_rejects_preexisting_unit():
+def test_cr_tracker_waits_for_deployment_animation_and_rejects_preexisting_unit():
     ongoing_clock = [(CLOCK,)] * 11
     assert [e.card_id for e in drive(iter([(), *ongoing_clock, (GIANT,), (GIANT,)]))] == ["giant"]
     assert not drive(iter([(GIANT,), (GIANT,), (CLOCK, GIANT), (CLOCK, GIANT), (GIANT,)]))
 
 
-def test_katacr_keeps_swarms_as_one_play_and_does_not_charge_goblin_gang():
+def test_cr_tracker_keeps_swarms_as_one_play_and_does_not_charge_goblin_gang():
     assert [e.card_id for e in drive(iter([(), (CLOCK,), (CLOCK, *GOBLINS), *([GOBLINS] * 6)]))] == ["goblins"]
     assert not drive(iter([(), (CLOCK,), (CLOCK, *GANG), GANG]))
     # A rear Spear Goblin may become detectable after the melee Goblins.
@@ -85,7 +85,7 @@ def test_cannon_observations_at_distinct_positions_are_not_combined():
     assert not drive(iter([(), (CLOCK,), (CLOCK, cannon), (CLOCK,), (CLOCK, another)]))
 
 
-def test_katacr_final_deck_detects_knight_and_stationary_inferno_tower():
+def test_cr_tracker_final_deck_detects_knight_and_stationary_inferno_tower():
     knight = replace(GIANT, label="knight")
     tower = replace(GIANT, label="inferno-tower")
     allowed = frozenset({"knight", "inferno_tower"})

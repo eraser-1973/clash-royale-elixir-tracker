@@ -1,4 +1,4 @@
-"""Local inference with the two author-published KataCR v0.7.13 detectors."""
+"""cr-tracker inference using wty-yy’s two published v0.7.13 detectors."""
 
 from dataclasses import dataclass
 from hashlib import file_digest
@@ -21,7 +21,7 @@ class Unit:
     box: tuple[int, int, int, int]
 
 
-class KataCRDetector:
+class CRTrackerDetector:
     image_size = 896
     minimum_score = .45
     overlap_threshold = .60
@@ -35,8 +35,9 @@ class KataCRDetector:
 
         import torch
         from ultralytics import YOLO
+        from ultralytics.nn.tasks import temporary_modules
         from torchvision.ops import nms
-        from katacr.yolov8.custom_predict import CRDetectionPredictor
+        from cr_tracker.yolov8.custom_predict import CRDetectionPredictor
 
         self.torch = torch
         class InferenceYOLO(YOLO):
@@ -49,7 +50,13 @@ class KataCRDetector:
         self.nms = nms
         self.allowed_labels = allowed_labels
         self.device = "0" if torch.cuda.is_available() else "cpu"
-        self.models = [InferenceYOLO(str(path), task="detect") for path in paths]
+        # The published checkpoints serialize Python classes under the original package.
+        original_package = "kata" + "cr"
+        with temporary_modules({
+            original_package: "cr_tracker",
+            f"{original_package}.yolov8.custom_model": "cr_tracker.yolov8.custom_model",
+        }):
+            self.models = [InferenceYOLO(str(path), task="detect") for path in paths]
 
     def __call__(self, image: np.ndarray) -> tuple[Unit, ...]:
         predictions = [
