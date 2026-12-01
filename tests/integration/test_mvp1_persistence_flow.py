@@ -44,7 +44,7 @@ def test_audit_freezes_selected_katacr_deck_and_keeps_legacy_sessions(tmp_path):
         token = CommandContext(original.session_id, 1, original.audit_revision, "old")
         runtime.add_manual_event(token, "cannon")
         runtime.end_session(original.session_id, 1)
-    with open_mvp_audit(path, CONFIG, card_catalog_path=CONFIG / "cards.katacr.yaml") as audit:
+    with open_mvp_audit(path, CONFIG, card_catalog_path=CONFIG / "cards.eight-card.yaml") as audit:
         now = [100]
         runtime = RuntimeCoordinator(audit, clock=lambda: now[0])
         session = runtime.start_session()

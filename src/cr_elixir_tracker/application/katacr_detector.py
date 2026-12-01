@@ -26,7 +26,7 @@ class KataCRDetector:
     minimum_score = .45
     overlap_threshold = .60
 
-    def __init__(self, model_dir: Path):
+    def __init__(self, model_dir: Path, *, allowed_labels: frozenset[str] | None = None):
         paths = [model_dir / name for name in WEIGHTS]
         for path in paths:
             with path.open("rb") as file:
@@ -47,12 +47,13 @@ class KataCRDetector:
                 return tasks
 
         self.nms = nms
+        self.allowed_labels = allowed_labels
         self.device = "0" if torch.cuda.is_available() else "cpu"
         self.models = [InferenceYOLO(str(path), task="detect") for path in paths]
 
     def __call__(self, image: np.ndarray) -> tuple[Unit, ...]:
         predictions = [
-model.predict(image, verbose=False, device=self.device,
+            model.predict(image, verbose=False, device=self.device,
                           half=self.device != "cpu", conf=self.minimum_score,
                           imgsz=self.image_size, save=False)[0]
             for model in self.models
@@ -64,5 +65,6 @@ model.predict(image, verbose=False, device=self.device,
         keep = self.nms(boxes[:, :4].float(), boxes[:, 4].float(), self.overlap_threshold).cpu().tolist()
         rows = boxes.cpu().tolist()
         return tuple(Unit(names[i], int(rows[i][6]), float(rows[i][4]),
-                          tuple(round(x) for x in rows[i][:4])) for i in keep)
+                          tuple(round(x) for x in rows[i][:4]))
+                     for i in keep if self.allowed_labels is None or names[i] in self.allowed_labels)
 
