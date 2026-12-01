@@ -1,0 +1,622 @@
+{
+  "schema_version": 1,
+  "canonical_size": {
+    "width": 32,
+    "height": 32
+  },
+  "match_method": "TM_CCOEFF_NORMED",
+  "source_video_sha256": "93dd234739e3802878cee9b0eeaec5137d0644e4fc1685cdda2022ce1046e3fa",
+  "config_version": "mvp-red-objects-v1",
+  "source_manifest_sha256": "222b660231394432282ce9b6769550c7ad4a3fc7df939cc24378a061f521bd5f",
+  "cards": [
+    {
+      "card_id": "baby_dragon",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/baby_dragon.png",
+          "sha256": "602d5185d45462cc21f514aa43b55a62e013523d6bc64599f56681ca84c205d1",
+          "bbox_xyxy_half_open": [
+            1163,
+            314,
+            1240,
+            395
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "e85cfe10a14c700ac0c4703435a12491862e0a6aa3357d2489af8d7c0a51280a",
+          "source_frame_0based": 4620,
+          "source_candidate_id": "171336-baby_dragon-4620",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        },
+        {
+          "path": "templates/baby_dragon_f0735.png",
+          "sha256": "e90a371a509b7d697c74b2131fc629cdecb68f5338bfc9dbc08314c6080bcf8d",
+          "bbox_xyxy_half_open": [
+            1103,
+            267,
+            1175,
+            350
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "1569f9c186829fe8343557a32c915106f42bb2c951c5ad1a8da04cb5c82b5d31",
+          "source_frame_0based": 735,
+          "source_candidate_id": "171336-baby_dragon-735",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v3_owner_approval.csv",
+          "approval_sha256": "9bfe499822e2feb85ab131edb45e7ec0108a7809e9d437275eb662ea9de0a70c"
+        },
+        {
+          "path": "templates/baby_dragon_f8100.png",
+          "sha256": "dc03c1a1459f14a89aad438ee4908ccec22aa154ebfefaec179d7d9a59d92144",
+          "bbox_xyxy_half_open": [
+            1019,
+            326,
+            1117,
+            395
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "8187a5c288e2d0c3cf0e6d65e4e841a60822264ab0e2ea16badb6aef8eb18002",
+          "source_frame_0based": 8100,
+          "source_candidate_id": "171336-baby_dragon-8100",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v3_owner_approval.csv",
+          "approval_sha256": "9bfe499822e2feb85ab131edb45e7ec0108a7809e9d437275eb662ea9de0a70c"
+        }
+      ]
+    },
+    {
+      "card_id": "bomber",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/bomber.png",
+          "sha256": "37d80d3bf0519d82a1a82836d18fd722e7f6f5e8545f7306002dc4d4c9dad639",
+          "bbox_xyxy_half_open": [
+            1093,
+            351,
+            1133,
+            405
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "ffcac2e09de6b64cd2fa0601888d2c0daa0e6d9997876d451d395ef23e1b771a",
+          "source_frame_0based": 630,
+          "source_candidate_id": "171336-bomber-630",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        },
+        {
+          "path": "templates/bomber_f4890.png",
+          "sha256": "c3924111aaa7ab746488c7c750048b45a3d1c71dd389b02c150dcde4ec7b7f97",
+          "bbox_xyxy_half_open": [
+            1093,
+            327,
+            1126,
+            381
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "05bcc2e6318bca13fca553735aea137332b58392d7a231c07a28edf1a6782c56",
+          "source_frame_0based": 4890,
+          "source_candidate_id": "171336-bomber-4890",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v2_owner_approval.csv",
+          "approval_sha256": "5c70e149548b42f43200599fbe6c53563915d4e896690faba6479a5db3e590b0"
+        },
+        {
+          "path": "templates/bomber_f6570.png",
+          "sha256": "c3c975531cba8dde3daf7aa3354ce7a460b038b3e46fa9484b21a62b3ae3ba59",
+          "bbox_xyxy_half_open": [
+            990,
+            263,
+            1034,
+            320
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "c31b9d12d0415735e51182da24400ae31b70e0e69d01af14f7b239906999a102",
+          "source_frame_0based": 6570,
+          "source_candidate_id": "171336-bomber-6570",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v2_owner_approval.csv",
+          "approval_sha256": "5c70e149548b42f43200599fbe6c53563915d4e896690faba6479a5db3e590b0"
+        }
+      ]
+    },
+    {
+      "card_id": "cannon",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/cannon.png",
+          "sha256": "535c37ec25852bd937ddf99b7e2c4a2de4fac1bc8f59df693c81fc6caa2b4ace",
+          "bbox_xyxy_half_open": [
+            938,
+            314,
+            1012,
+            392
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "d4aa2a39e49522b41bbc8466ac6c6a2122e336e9764c8ed0d28e5789c36b5e2d",
+          "source_frame_0based": 1020,
+          "source_candidate_id": "171336-cannon-1020",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        },
+        {
+          "path": "templates/cannon_f4050.png",
+          "sha256": "f76e1ae0ed42058ad1edd9f97ae837a998eb8329b6760afc090b95a2a113efa6",
+          "bbox_xyxy_half_open": [
+            972,
+            270,
+            1045,
+            342
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "1f29d1907b5466783af11d0e472fe1d07e46a8936e2dd1cab986ba089aa6b944",
+          "source_frame_0based": 4050,
+          "source_candidate_id": "171336-cannon-4050",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v2_owner_approval.csv",
+          "approval_sha256": "5c70e149548b42f43200599fbe6c53563915d4e896690faba6479a5db3e590b0"
+        },
+        {
+          "path": "templates/cannon_f8220.png",
+          "sha256": "40b06f3301e0d6890154e4dc52afd97a830a5607dc241c6c478f0ddff5626caf",
+          "bbox_xyxy_half_open": [
+            939,
+            317,
+            1012,
+            393
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "560c3d2785f4fe7ee216a89a46e943f2b519a299ff0b7c1748e6ad91ae036ec1",
+          "source_frame_0based": 8220,
+          "source_candidate_id": "171336-cannon-8220",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v2_owner_approval.csv",
+          "approval_sha256": "5c70e149548b42f43200599fbe6c53563915d4e896690faba6479a5db3e590b0"
+        }
+      ]
+    },
+    {
+      "card_id": "giant",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/giant.png",
+          "sha256": "2851402964b9c6e27e35e2039ee8b6741afaaf5e743b51e10841b3b5bf25f9fe",
+          "bbox_xyxy_half_open": [
+            1057,
+            304,
+            1162,
+            399
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "940e2e18b6a864e9d702a31d085735079188976174de02a27364c88365fa527d",
+          "source_frame_0based": 450,
+          "source_candidate_id": "171336-giant-450",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        }
+      ]
+    },
+    {
+      "card_id": "goblins",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/goblins.png",
+          "sha256": "c8a63507b5a442e67eb5f5d3f16826084fc8b543b6b80188b52dbf4d579e2c82",
+          "bbox_xyxy_half_open": [
+            987,
+            258,
+            1107,
+            344
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "87d757c3babc5dd8b0b804fd66ad6f212b72128a3885527029ead7f9d1a70ff2",
+          "source_frame_0based": 870,
+          "source_candidate_id": "171336-goblins-870",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        },
+        {
+          "path": "templates/goblins_f1770.png",
+          "sha256": "59531b98f0f7e63cd072c20e575db1dffd38fb9f617ca628e033cf3fa49da592",
+          "bbox_xyxy_half_open": [
+            1040,
+            297,
+            1139,
+            401
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "fc9729ed4f79371d54ac3cda2aab83e29dfb1aa737ac5ef929df16927379be44",
+          "source_frame_0based": 1770,
+          "source_candidate_id": "171336-goblins-1770",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v3_owner_approval.csv",
+          "approval_sha256": "9bfe499822e2feb85ab131edb45e7ec0108a7809e9d437275eb662ea9de0a70c"
+        },
+        {
+          "path": "templates/goblins_f3000.png",
+          "sha256": "a8bbf6daf891a67c4b0abedb1cc242bfb31f4d6c23df3824fc65a1b524cf2e86",
+          "bbox_xyxy_half_open": [
+            1088,
+            332,
+            1149,
+            469
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "e745d543c656e7e65ff16e9be0239271642bb838625b490415d6cd60640fd58b",
+          "source_frame_0based": 3000,
+          "source_candidate_id": "171336-goblins-3000",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v3_owner_approval.csv",
+          "approval_sha256": "9bfe499822e2feb85ab131edb45e7ec0108a7809e9d437275eb662ea9de0a70c"
+        },
+        {
+          "path": "templates/goblins_f0885.png",
+          "sha256": "be573c263bc79368e31d17744958b9b557bd7e2cbb4f55792e753bb56f6c4ca2",
+          "bbox_xyxy_half_open": [
+            1010,
+            269,
+            1123,
+            374
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "bc3a50ed3d05ae3100317ea3ff2818976c39464b193c60b0363f1fa4a1ece0cb",
+          "source_frame_0based": 885,
+          "source_candidate_id": "171336-goblins-885",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v4/owner_box_approval.csv",
+          "approval_sha256": "f876f6ca04146a7d0bea827edf3b3dccd461d4087523d9de975487723c9a44bf"
+        },
+        {
+          "path": "templates/goblins_f7395.png",
+          "sha256": "cd73bebfc639bd85931a403346c1a68b69aa795f73913d8aad97c9959e9ec1ec",
+          "bbox_xyxy_half_open": [
+            1038,
+            402,
+            1138,
+            481
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "e21802ff486edd9c70e52736bc932ca72ef7f49022041841ff8250703bc9326c",
+          "source_frame_0based": 7395,
+          "source_candidate_id": "171336-goblins-7395",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v4/owner_box_approval.csv",
+          "approval_sha256": "f876f6ca04146a7d0bea827edf3b3dccd461d4087523d9de975487723c9a44bf"
+        },
+        {
+          "path": "templates/goblins_f1752.png",
+          "sha256": "ca318a9bee20334ab02083047aa42bba182a2ef585ff33fd79af95179562d7c2",
+          "bbox_xyxy_half_open": [
+            1007,
+            259,
+            1124,
+            366
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "a5442f782a9aa656394a51065ac083f718b75eadeddb9e44fdcc7e59efd8348f",
+          "source_frame_0based": 1752,
+          "source_candidate_id": "171336-goblins-1752",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        },
+        {
+          "path": "templates/goblins_f2955.png",
+          "sha256": "8dd4a45d9517b59be36205e29e7165f67e64627803e10d271d2f520d5e4960dc",
+          "bbox_xyxy_half_open": [
+            1048,
+            249,
+            1140,
+            380
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "2e5415031268366ed2c18cee58aab8d99e330f96c87a49700ade70e8c772146c",
+          "source_frame_0based": 2955,
+          "source_candidate_id": "171336-goblins-2955",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        },
+        {
+          "path": "templates/goblins_f4152.png",
+          "sha256": "62148047a1ad1c9c7165e8072c31dd24c81d1a5136a0e3b5e7ee6f10c497ea41",
+          "bbox_xyxy_half_open": [
+            1121,
+            399,
+            1192,
+            507
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "c12c9d2a5606c8ea7d8a1ee9a77cfcec3da2941a8a10f421ba88f36f871ee090",
+          "source_frame_0based": 4152,
+          "source_candidate_id": "171336-goblins-4152",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        }
+      ]
+    },
+    {
+      "card_id": "mini_pekka",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/mini_pekka.png",
+          "sha256": "db158abfdd026f24898edf9beb74933962d2f3a7968e020668948ea28e25aca3",
+          "bbox_xyxy_half_open": [
+            1075,
+            388,
+            1139,
+            425
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "c83aa61c4c1f8a06c49060147a6912e4c6f99992c1690435ff891d1201eb673c",
+          "source_frame_0based": 3600,
+          "source_candidate_id": "171336-mini_pekka-3600",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        }
+      ]
+    },
+    {
+      "card_id": "minions",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/minions.png",
+          "sha256": "46a3577828aed8faec2c6c7659fb3bdde308a89c71d73c815755e25f6f0d1fae",
+          "bbox_xyxy_half_open": [
+            1064,
+            363,
+            1133,
+            433
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "aa9f13816cf29f8506db9a06597a55085e910fc921eaaa8f4c843051476805ee",
+          "source_frame_0based": 3300,
+          "source_candidate_id": "171336-minions-3300",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        },
+        {
+          "path": "templates/minions_f2010.png",
+          "sha256": "f6cea91071088ee95ae75e2e54906baa77ee7a387bc4415e0b397d16f43b5352",
+          "bbox_xyxy_half_open": [
+            1048,
+            392,
+            1128,
+            474
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "a34fffa619fb4e746a40fc90ae1c6fbf579df0551729ce7477f952571da2c0f4",
+          "source_frame_0based": 2010,
+          "source_candidate_id": "171336-minions-2010",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v3_owner_approval.csv",
+          "approval_sha256": "9bfe499822e2feb85ab131edb45e7ec0108a7809e9d437275eb662ea9de0a70c"
+        },
+        {
+          "path": "templates/minions_f6150.png",
+          "sha256": "7c4c8f172f9730deff839f9e7e0119af1c0f8c095e121253dee57eeda19e52ef",
+          "bbox_xyxy_half_open": [
+            1040,
+            342,
+            1129,
+            413
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "2bcfb622e7d2aa8931643224ee34329aacb149fce674244d08f2aece32f29f3e",
+          "source_frame_0based": 6150,
+          "source_candidate_id": "171336-minions-6150",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v3_owner_approval.csv",
+          "approval_sha256": "9bfe499822e2feb85ab131edb45e7ec0108a7809e9d437275eb662ea9de0a70c"
+        }
+      ]
+    },
+    {
+      "card_id": "musketeer",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "templates/musketeer.png",
+          "sha256": "5e4041922db2a26f0cbf800d1788ca6b14fa3003414ef7e99ecd100c07b37676",
+          "bbox_xyxy_half_open": [
+            989,
+            286,
+            1050,
+            354
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "a54665d25d18baec375fdab7a2780b8ec8e2df2ca95a2a5e74421433e7ae8c2a",
+          "source_frame_0based": 2370,
+          "source_candidate_id": "171336-musketeer-2370",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "bbox_review_v1/owner_bbox_approval.csv",
+          "approval_sha256": "bcd33cebd26d69ca42b46ce9ddb245a5d75821c55738d0f835bdcfeb9ab606c1"
+        },
+        {
+          "path": "templates/musketeer_f1110.png",
+          "sha256": "32b80168394689f21582c474d58b9047a0691966a300dc0e3f9408fd32f8a4d7",
+          "bbox_xyxy_half_open": [
+            1125,
+            394,
+            1161,
+            471
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "5816be87df88435257f86f5aa820aa0c38897f034034a90003e318a1b354fc9d",
+          "source_frame_0based": 1110,
+          "source_candidate_id": "171336-musketeer-1110",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v2_owner_approval.csv",
+          "approval_sha256": "5c70e149548b42f43200599fbe6c53563915d4e896690faba6479a5db3e590b0"
+        },
+        {
+          "path": "templates/musketeer_f8205.png",
+          "sha256": "43a2d1fdfd8246e0023b4643c1974b1a0574e9d1d36746f9581f21008b474cca",
+          "bbox_xyxy_half_open": [
+            1151,
+            335,
+            1188,
+            416
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "3094ed5688995ef4067df2035f71fa7c53c0be6f86459b9fdffeb650845a18bd",
+          "source_frame_0based": 8205,
+          "source_candidate_id": "171336-musketeer-8205",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v2_owner_approval.csv",
+          "approval_sha256": "5c70e149548b42f43200599fbe6c53563915d4e896690faba6479a5db3e590b0"
+        },
+        {
+          "path": "templates/musketeer_f4290.png",
+          "sha256": "c477e21e62a911994787ca6b85b666074a503b3e2c0707227ef28bb682c082b0",
+          "bbox_xyxy_half_open": [
+            1084,
+            300,
+            1133,
+            367
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "79bfa30279a21c76298a95446687d9e745702f879259abce1344e8a95db2a20c",
+          "source_frame_0based": 4290,
+          "source_candidate_id": "171336-musketeer-4290",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v4/owner_box_approval.csv",
+          "approval_sha256": "f876f6ca04146a7d0bea827edf3b3dccd461d4087523d9de975487723c9a44bf"
+        },
+        {
+          "path": "templates/musketeer_f4485.png",
+          "sha256": "332a581bfef90f28465d5b3edcef6acd71be9f3597e716723a3a818b2f689131",
+          "bbox_xyxy_half_open": [
+            1089,
+            295,
+            1127,
+            367
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "173982186db3088d65e14838da810b690370ec1d7bc3afea71acc0e357774b96",
+          "source_frame_0based": 4485,
+          "source_candidate_id": "171336-musketeer-4485",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v4/owner_box_approval.csv",
+          "approval_sha256": "f876f6ca04146a7d0bea827edf3b3dccd461d4087523d9de975487723c9a44bf"
+        },
+        {
+          "path": "templates/musketeer_f7380.png",
+          "sha256": "a69cfb63daeb6ab03f4b178cf06684d0ecf020a55093f42a21e9f581f29914be",
+          "bbox_xyxy_half_open": [
+            1151,
+            267,
+            1200,
+            340
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "2de546aa7de22b1685d8ebbb2a376710576dc10f457d6d77fe711b80645d512a",
+          "source_frame_0based": 7380,
+          "source_candidate_id": "171336-musketeer-7380",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v4/owner_box_approval.csv",
+          "approval_sha256": "f876f6ca04146a7d0bea827edf3b3dccd461d4087523d9de975487723c9a44bf"
+        },
+        {
+          "path": "templates/musketeer_f2325.png",
+          "sha256": "3fc4842cf9df40fdd2a7e459486f4376b0a608a13d1faa76b8aaa9ddb962b154",
+          "bbox_xyxy_half_open": [
+            962,
+            271,
+            1006,
+            348
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "7ba98184937a7ba20e750d0916ba1918608e0cca37d864e8e2c45a6adaeb3e5f",
+          "source_frame_0based": 2325,
+          "source_candidate_id": "171336-musketeer-2325",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        },
+        {
+          "path": "templates/musketeer_f2640.png",
+          "sha256": "98c89b3525f841f1e30d64ae00642735ca0c21b723e2176cca7f2c7d70f11701",
+          "bbox_xyxy_half_open": [
+            1094,
+            419,
+            1133,
+            501
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "1cf6d3be93790df97cd1ff6d020efead75f011ae418bf5f8c491dfda21ef02ad",
+          "source_frame_0based": 2640,
+          "source_candidate_id": "171336-musketeer-2640",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        },
+        {
+          "path": "templates/musketeer_f7170.png",
+          "sha256": "141095d7199c19fb7bd82ab48f09052ebcab5e6d9c4b11cf1409b7265f4f3002",
+          "bbox_xyxy_half_open": [
+            1169,
+            239,
+            1211,
+            312
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "7706c37eae88379ec54518711427e4442966218c60cf253d0d53deeac04b25cb",
+          "source_frame_0based": 7170,
+          "source_candidate_id": "171336-musketeer-7170",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        },
+        {
+          "path": "templates/musketeer_f7545.png",
+          "sha256": "e5cdd4e4d5d99d79d49988d1e444fce34fd2bf42cae4ad098c77456facdb86be",
+          "bbox_xyxy_half_open": [
+            1140,
+            401,
+            1188,
+            470
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "64f7976595efd451c1b632171e6b4627526b1d3bb8cf889f924d9759bf705c89",
+          "source_frame_0based": 7545,
+          "source_candidate_id": "171336-musketeer-7545",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        },
+        {
+          "path": "templates/musketeer_f8288.png",
+          "sha256": "fd51fcae6063dd9bee3223830b274ed42469acee1d108fe926a5e12deb345d5f",
+          "bbox_xyxy_half_open": [
+            1136,
+            409,
+            1187,
+            471
+          ],
+          "side": "TOP_RED",
+          "native_crop_sha256": "843542a7adda3f2191e0ba8c0624b8bd3843a4240370f567305c77cb793ba537",
+          "source_frame_0based": 8288,
+          "source_candidate_id": "171336-musketeer-8288",
+          "status": "OWNER_REVIEWED_APPEARANCE",
+          "approval_file": "diagnostic_templates_v5/owner_box_approval.csv",
+          "approval_sha256": "b4e38afc34de78ece2a950916b479b3b127c001254e05aa86568c8ae8ab66247"
+        }
+      ]
+    }
+  ]
+}

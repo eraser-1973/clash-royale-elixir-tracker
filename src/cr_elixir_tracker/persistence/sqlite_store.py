@@ -12,6 +12,7 @@ from uuid import UUID
 
 from cr_elixir_tracker.domain.ids import SessionId
 from cr_elixir_tracker.application.session_facts import CommandIntentFact, CommandCompletedFact
+from cr_elixir_tracker.persistence.assets import AssetReference
 from cr_elixir_tracker.persistence.audit import (
     AuditRecord, FrozenConfigBundle, SessionManifest, SessionEndManifest,
     canonical_json_bytes, content_hash, _digest,
@@ -792,6 +793,40 @@ class SQLiteAuditStore:
             params += (cutoff_runtime_sequence,)
         sql += " ORDER BY runtime_sequence"
         return tuple(self._connection.execute(sql, params))
+
+    def register_assets(self, references: Sequence[AssetReference]) -> None:
+        """Register verified content-addressed metadata without overwriting it."""
+        self._require_writer()
+        rows = []
+        for reference in references:
+            if type(reference) is not AssetReference:
+                raise TypeError("Expected an AssetReference.")
+            digest = reference.sha256
+            _digest(digest, "asset SHA256")
+            if (reference.relative_path != f"{digest[:2]}/{digest[2:4]}/{digest}"
+                    or type(reference.byte_length) is not int or reference.byte_length < 0
+                    or type(reference.media_type) is not str or not reference.media_type):
+                raise ValueError("Invalid asset manifest reference.")
+            rows.append((digest, 1, reference.relative_path, reference.byte_length, reference.media_type))
+        if not rows:
+            return
+
+        connection = self._connection
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            for row in rows:
+                existing = connection.execute(
+                    "SELECT * FROM asset_manifests WHERE content_hash=?", (row[0],),
+                ).fetchone()
+                if existing is None:
+                    connection.execute("INSERT INTO asset_manifests VALUES (?,?,?,?,?)", row)
+                elif tuple(existing) != row:
+                    raise sqlite3.IntegrityError("Conflicting immutable asset manifest.")
+            connection.execute("COMMIT")
+        except BaseException:
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
 
     def read_raw_asset_manifests(self) -> tuple[sqlite3.Row, ...]:
         """Expose immutable asset metadata to read-only recovery inspection."""
