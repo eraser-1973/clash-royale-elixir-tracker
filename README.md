@@ -4,6 +4,8 @@ Windows computer vision project for estimating an opponent's elixir from the gam
 
 The current eight-card configuration covers Giant, Minions, Baby Dragon, Knight, Musketeer, Inferno Tower, Bomber, and Mini P.E.K.K.A.
 
+The application associates deployment markers with nearby tracks, groups repeated observations into a single play, and updates estimated elixir from the resulting timeline. The repository includes the inference code needed for the pretrained detector. See the [eight-card setup and attribution](README-eight-card.md) for the checkpoint files and launch instructions.
+
 ## Windows development
 
 Run from the repository root with Python 3.12 or later.
@@ -14,6 +16,7 @@ python -m cr_elixir_tracker.manual_mvp --config-dir configs
 python -m pytest -q
 ```
 
+These commands use the template-based MVP. The eight-card detector has its own runtime requirements.
 
 ## Project layout
 

@@ -30,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     import yaml
     from cr_elixir_tracker.ui.manual_mvp_window import ManualMvpWindow
 
-    catalog_name = "cards.katacr.yaml" if args.katacr_model_dir is not None else "cards.mvp.yaml"
+    catalog_name = "cards.eight-card.yaml" if args.katacr_model_dir is not None else "cards.mvp.yaml"
     catalog_path = args.config_dir / catalog_name
     try:
         cards = load_versioned_yaml(catalog_path).card_catalog
@@ -63,11 +63,14 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         try:
-            detector = KataCRDetector(args.katacr_model_dir)
-            labels = {label for model in detector.models for label in model.names.values()}
             card_by_unit = {label: card for label, card in CARD_BY_UNIT.items()
-                            if card in enabled and label in labels}
-            if enabled != set(card_by_unit.values()) or "clock" not in labels:
+                            if card in enabled}
+            allowed_labels = frozenset(card_by_unit) | {"clock"}
+            if "goblins" in enabled:
+                allowed_labels |= {"spear-goblin"}  # Distinguish Goblin Gang in legacy catalogs.
+            detector = KataCRDetector(args.katacr_model_dir, allowed_labels=allowed_labels)
+            model_labels = {label for model in detector.models for label in model.names.values()}
+            if enabled != set(card_by_unit.values()) or not allowed_labels <= model_labels:
                 raise ValueError("KataCR weights do not cover the enabled card catalog and deployment clock.")
             detector(np.zeros((840, 648, 3), dtype=np.uint8))
         except (ImportError, OSError, ValueError, RuntimeError) as error:
@@ -75,9 +78,10 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         template_dir = None
         vision_config = {
-            "pipeline_version": "katacr-opponent-cue-v3",
+            "pipeline_version": "katacr-opponent-cue-v4",
             "profiles": vision_config["profiles"],
             "weights_sha256": WEIGHTS,
+            "detector_output_labels": sorted(allowed_labels),
             "inference_image_size": detector.image_size,
             "minimum_score": str(detector.minimum_score),
             "overlap_threshold": str(detector.overlap_threshold),
