@@ -1,0 +1,281 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:a1a-structural-v1",
+  "title": "External Stage A preparation record",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "schema_ref",
+    "measurement_id",
+    "measurement_stage",
+    "evidence_kind",
+    "input_kind",
+    "execution_status",
+    "missing_reason",
+    "run_id",
+    "source_revision",
+    "configuration_hash",
+    "fixture_hash",
+    "record_sequence",
+    "record_type",
+    "source_references",
+    "memory_ownership",
+    "payload"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "schema_ref": {
+      "const": "a1a-structural-v1"
+    },
+    "measurement_id": {
+      "enum": [
+        "M01",
+        "M02",
+        "M03-A",
+        "M07",
+        "M10"
+      ]
+    },
+    "measurement_stage": {
+      "const": "A"
+    },
+    "evidence_kind": {
+      "enum": [
+        "SYNTHETIC_STRUCTURAL_TEST",
+        "MODEL_ONLY",
+        "BASELINE_ONLY",
+        "NOT_EVALUATED",
+        "BLOCKED"
+      ]
+    },
+    "input_kind": {
+      "enum": [
+        "STRUCTURED",
+        "SYNTHETIC",
+        "REAL_FOOTAGE"
+      ]
+    },
+    "execution_status": {
+      "enum": [
+        "PREPARATION",
+        "COMPLETE",
+        "INCOMPLETE",
+        "BLOCKED",
+        "NOT_EVALUATED"
+      ]
+    },
+    "missing_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "source_revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "configuration_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "fixture_hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "record_sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "record_type": {
+      "enum": [
+        "SUMMARY",
+        "DETAIL",
+        "LEDGER_MODEL",
+        "MEMORY_SAMPLE"
+      ]
+    },
+    "source_references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "sha256",
+          "byte_size"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "byte_size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "memory_ownership": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      ]
+    },
+    "payload": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/value"
+      }
+    }
+  },
+  "$defs": {
+    "value": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/value"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/value"
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "measurement_id": {
+                "const": "M07"
+              }
+            }
+          },
+          {
+            "properties": {
+              "record_type": {
+                "const": "LEDGER_MODEL"
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "evidence_kind": {
+            "const": "MODEL_ONLY"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "record_type": {
+            "const": "MEMORY_SAMPLE"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "evidence_kind": {
+            "const": "BASELINE_ONLY"
+          },
+          "measurement_id": {
+            "const": "M03-A"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "evidence_kind": {
+            "const": "BASELINE_ONLY"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "measurement_id": {
+            "const": "M03-A"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "anyOf": [
+          {
+            "properties": {
+              "evidence_kind": {
+                "enum": [
+                  "BLOCKED",
+                  "NOT_EVALUATED"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "execution_status": {
+                "enum": [
+                  "BLOCKED",
+                  "NOT_EVALUATED",
+                  "INCOMPLETE"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "then": {
+        "properties": {
+          "missing_reason": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        }
+      }
+    }
+  ]
+}

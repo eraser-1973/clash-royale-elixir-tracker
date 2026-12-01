@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "a1a-pts-verification-v1",
+  "title": "Independently prepared PTS verification evidence; structure is not semantic proof",
+  "description": "verified_frame_end is exclusive. Content digest excludes itself; separate review pins core excluding review fields and self digest. Approval pins raw report bytes. Cross-file/count/semantic-scope checks are enforced by pts_evidence.py, not by JSON Schema alone.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "video_sha256", "timestamp_mapping_sha256", "roi_sha256", "verification_tool", "verification_tool_version", "verification_tool_sha256", "decoder_name", "decoder_version", "decoder_backend", "decoder_position_semantics", "comparison_policy", "source_time_base", "verified_frame_start", "verified_frame_end", "total_frames_in_scope", "matched_frames", "mismatched_frames", "missing_frames", "per_frame_mapping_evidence_reference", "failure_frame_references", "verification_timestamp", "verification_report_sha256", "independent_review_status", "independent_review_reference"],
+  "properties": {
+    "schema_version": {"const": 1, "type": "integer"},
+    "status": {"const": "VERIFIED"},
+    "video_sha256": {"$ref": "#/$defs/hash"},
+    "timestamp_mapping_sha256": {"$ref": "#/$defs/hash"},
+    "roi_sha256": {"$ref": "#/$defs/hash"},
+    "verification_tool": {"type": "string", "minLength": 1},
+    "verification_tool_version": {"type": "string", "minLength": 1},
+    "verification_tool_sha256": {"$ref": "#/$defs/hash"},
+    "decoder_name": {"type": "string", "minLength": 1},
+    "decoder_version": {"type": "string", "minLength": 1},
+    "decoder_backend": {"type": "string", "minLength": 1},
+    "decoder_position_semantics": {"const": "CURRENT_DECODED_FRAME"},
+    "comparison_policy": {"const": "EXACT_INTEGER_NS"},
+    "source_time_base": {"type": "object", "required": ["numerator", "denominator"], "additionalProperties": false, "properties": {"numerator": {"type": "integer", "minimum": 1}, "denominator": {"type": "integer", "minimum": 1}}},
+    "verified_frame_start": {"type": "integer", "minimum": 0},
+    "verified_frame_end": {"type": "integer", "minimum": 1},
+    "total_frames_in_scope": {"type": "integer", "minimum": 1},
+    "matched_frames": {"type": "integer", "minimum": 1},
+    "mismatched_frames": {"const": 0, "type": "integer"},
+    "missing_frames": {"const": 0, "type": "integer"},
+    "per_frame_mapping_evidence_reference": {"$ref": "#/$defs/reference"},
+    "failure_frame_references": {"type": "array", "maxItems": 0},
+    "verification_timestamp": {"type": "string", "format": "date-time"},
+    "verification_report_sha256": {"$ref": "#/$defs/hash"},
+    "independent_review_status": {"const": "APPROVED"},
+    "independent_review_reference": {"$ref": "#/$defs/reference"}
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "reference": {"type": "object", "required": ["path", "sha256", "byte_size"], "additionalProperties": false, "properties": {"path": {"type": "string", "minLength": 1}, "sha256": {"$ref": "#/$defs/hash"}, "byte_size": {"type": "integer", "minimum": 1}}}
+  }
+}

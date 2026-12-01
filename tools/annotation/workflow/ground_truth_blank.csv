@@ -1,0 +1,1 @@
+session_id,event_id,video_time_s,card_id,ambiguous,notes,team,event_type,original_frame_index,original_pts_s,deployment_cue_pts_s,first_unit_visible_pts_s,elixir_commit_pts_s,time_uncertainty_ms,time_evidence,time_notes

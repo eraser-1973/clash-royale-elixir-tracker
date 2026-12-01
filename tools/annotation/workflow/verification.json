@@ -1,0 +1,74 @@
+{
+  "date_local": "2026-10-28",
+  "head": "f014e927ba47dbab6598917e45b3f5fa745f2494",
+  "task": "independent-human-GT-annotation-preparation",
+  "real_gt_generated": false,
+  "prediction_matching_executed": false,
+  "core_modified": false,
+  "dependencies_installed": false,
+  "commit_merge_push": false,
+  "plan_5_started": false,
+  "existing_clip": {
+    "fully_decoded_frames": 1500,
+    "fps": 30.0,
+    "shape_hwc": [1200, 1920, 3],
+    "display_duration_s": 50,
+    "mapping_rows": 1500,
+    "mapping_matches_original_manifest": true,
+    "maximum_hold_error_s": 0.03520000000000323,
+    "first_source_pts_s": 134.98196666666666,
+    "requires_original_frame_onset_review": true
+  },
+  "original_video_redecode": {
+    "frames_independently_checked": 1511,
+    "first_frame": 4008,
+    "last_frame": 5518,
+    "maximum_pts_difference_s": 0.0,
+    "annotation_range_source_frames": 1493
+  },
+  "viewer_smoke": {
+    "gui": "WIN32UI",
+    "actual_window_opened_and_closed": true,
+    "first_annotation_frame": 4017,
+    "first_annotation_pts_s": 135.0153,
+    "all_interactive_keys_manually_exercised": false,
+    "note": "Actual GUI smoke plus automated forward/backward decoder and bookmark tests; human annotation not performed"
+  },
+  "tests": [
+    {
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/tools/test_gt_annotation.py -q",
+      "stage": "initial RED",
+      "failed": 20,
+      "reason": "new helper modules not yet implemented"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/tools/test_gt_annotation.py -q --tb=short",
+      "stage": "packaging RED",
+      "passed": 20,
+      "failed": 2,
+      "reason": "package_workflow not yet implemented"
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest tests/unit/tools/test_gt_annotation.py tests/architecture -q",
+      "passed": 30,
+      "failed": 0,
+      "tool_tests": 22,
+      "architecture_tests": 8
+    },
+    {
+      "command": ".venv/Scripts/python.exe -m pytest -q -rs",
+      "passed": 1650,
+      "failed": 0,
+      "skipped": 1,
+      "seconds": 24.01,
+      "skip_reason": "existing tests/unit/persistence/test_assets.py:89 directory symlinks unavailable"
+    }
+  ],
+  "git_diff_check": "exit 0; tracked diff empty; new helpers remain untracked",
+  "remaining_human_actions": [
+    "independent watch and annotate all visible opponent deployments",
+    "verify ownership and original-frame onset",
+    "approve canonical real-card IDs or retain UNKNOWN with evidence notes",
+    "review warnings, attest completeness, hash and lock GT before Phase B"
+  ]
+}
