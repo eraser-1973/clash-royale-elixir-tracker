@@ -11,12 +11,16 @@ from cr_elixir_tracker.config import load_versioned_yaml
 from cr_elixir_tracker.persistence.mvp1_worker import default_database_path, open_mvp_audit
 
 
+EIGHT_CARD_MODEL_NAME = "CR Elixir Tracker 八卡识别模型"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Manual and live Windows Elixir tracker")
     parser.add_argument("--config-dir", type=Path, default=Path("configs"))
     parser.add_argument("--template-dir", type=Path, default=Path("assets/templates/mvp_red_objects"))
     parser.add_argument("--audit-recovery", action="store_true", help="Inspect the existing audit database read-only")
-    parser.add_argument("--katacr-model-dir", type=Path, help="Use author-published KataCR weights for live Vision")
+    parser.add_argument("--model-dir", type=Path, help=f"{EIGHT_CARD_MODEL_NAME} weights directory")
+    parser.add_argument("--katacr-model-dir", dest="model_dir", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     audit_path = default_database_path()
     if args.audit_recovery:
@@ -30,7 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     import yaml
     from cr_elixir_tracker.ui.manual_mvp_window import ManualMvpWindow
 
-    catalog_name = "cards.eight-card.yaml" if args.katacr_model_dir is not None else "cards.mvp.yaml"
+    model_name = EIGHT_CARD_MODEL_NAME if args.model_dir is not None else None
+    catalog_name = "cards.eight-card.yaml" if model_name is not None else "cards.mvp.yaml"
     catalog_path = args.config_dir / catalog_name
     try:
         cards = load_versioned_yaml(catalog_path).card_catalog
@@ -53,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     template_dir = args.template_dir.resolve()
     vision_config = audit_vision_config()
     enabled = frozenset(card.card_id for card in cards.enabled_cards)
-    if args.katacr_model_dir is not None:
+    if args.model_dir is not None:
         import numpy as np
         from cr_elixir_tracker.application.katacr_detector import KataCRDetector, WEIGHTS
         from cr_elixir_tracker.application.katacr_vision import (
@@ -62,19 +67,20 @@ def main(argv: list[str] | None = None) -> int:
             STATIONARY_UNITS, UNIT_RADIUS, UNIT_STEP_LIMIT,
         )
 
+        print(f"正在加载 {model_name}…", flush=True)
         try:
             card_by_unit = {label: card for label, card in CARD_BY_UNIT.items()
                             if card in enabled}
             allowed_labels = frozenset(card_by_unit) | {"clock"}
             if "goblins" in enabled:
                 allowed_labels |= {"spear-goblin"}  # Distinguish Goblin Gang in legacy catalogs.
-            detector = KataCRDetector(args.katacr_model_dir, allowed_labels=allowed_labels)
+            detector = KataCRDetector(args.model_dir, allowed_labels=allowed_labels)
             model_labels = {label for model in detector.models for label in model.names.values()}
             if enabled != set(card_by_unit.values()) or not allowed_labels <= model_labels:
-                raise ValueError("KataCR weights do not cover the enabled card catalog and deployment clock.")
+                raise ValueError("Model weights do not cover the enabled card catalog and deployment clock.")
             detector(np.zeros((840, 648, 3), dtype=np.uint8))
         except (ImportError, OSError, ValueError, RuntimeError) as error:
-            print(f"KataCR startup failed: {error}", file=sys.stderr)
+            print(f"{model_name} 启动失败。{error}", file=sys.stderr)
             return 2
         template_dir = None
         vision_config = {
@@ -134,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         window = ManualMvpWindow(ManualMatchController(cards, rules), live=live,
                                  live_unavailable=live_unavailable, audit_worker=worker)
+        if model_name is not None:
+            window.setWindowTitle(model_name)
         window.show()
         return app.exec()
     finally:

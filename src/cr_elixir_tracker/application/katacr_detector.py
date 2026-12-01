@@ -31,7 +31,7 @@ class KataCRDetector:
         for path in paths:
             with path.open("rb") as file:
                 if file_digest(file, "sha256").hexdigest() != WEIGHTS[path.name]:
-                    raise ValueError(f"KataCR checkpoint checksum mismatch: {path.name}")
+                    raise ValueError(f"Model weight checksum mismatch: {path.name}")
 
         import torch
         from ultralytics import YOLO
