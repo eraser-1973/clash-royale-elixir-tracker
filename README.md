@@ -14,7 +14,6 @@ python -m cr_elixir_tracker.manual_mvp --config-dir configs
 python -m pytest -q
 ```
 
-The command above starts the template-based MVP. For the eight-card pretrained detector mode, set up the external runtime and weights as described in [Third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Project layout
 
