@@ -179,9 +179,9 @@ class CRResults(Results):
     return self.orig_img[...,::-1]  # uint8, RGB
 
   def show_box(self, draw_center_point=False, verbose=False, use_overlay=True, show_conf=False, save_path=None, fontsize=12, show_track=True):
-    from katacr.utils.detection import plot_box_PIL, build_label2colors
-    from katacr.constants.label_list import idx2unit
-    from katacr.constants.state_list import idx2state
+    from cr_tracker.utils.detection import plot_box_PIL, build_label2colors
+    from cr_tracker.constants.label_list import idx2unit
+    from cr_tracker.constants.state_list import idx2state
     from PIL import Image
     img = self.get_rgb()
     # box = self.boxes.data.cpu().numpy()  # xyxy, (track_id), conf, cls, bel

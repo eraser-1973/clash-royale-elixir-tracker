@@ -54,7 +54,7 @@ def _deployment_time_ns(text: str) -> int:
 
 class ManualMvpWindow(QWidget):
     def __init__(self, controller: ManualMatchController, *, live=None, live_unavailable="",
-                 audit_worker=None) -> None:
+                 audit_worker=None, require_capture=False) -> None:
         super().__init__()
         self.controller = controller
         self._audit_worker = audit_worker
@@ -64,6 +64,7 @@ class ManualMvpWindow(QWidget):
         self._audit_queued = None
         self._close_requested = False
         self._live = live
+        self._require_capture = require_capture
         self._next_dock_check_ns = 0
         self._live_running = False
         self._live_update: LiveUpdate | None = None
@@ -164,6 +165,8 @@ class ManualMvpWindow(QWidget):
             dock(target, int(self.winId()))
 
     def _request_start(self):
+        if self._require_capture and self.target_windows.currentData() is None:
+            return
         start_ns = monotonic_ns()
         self._dock_selected_panel()
         if self._audit_worker is None:
@@ -284,12 +287,15 @@ class ManualMvpWindow(QWidget):
         self.reject_button.clicked.connect(lambda: self._review_suggestion("reject"))
         self.manual_choice_button.clicked.connect(lambda: self._review_suggestion("pick"))
         self._load_windows()
+        if self._require_capture:
+            self.target_windows.currentIndexChanged.connect(lambda _index: self._render(self._visible_snapshot()))
         self._render_suggestions()
 
     def _load_windows(self):
         selected = self.target_windows.currentData()
         self.target_windows.clear()
-        self.target_windows.addItem("Manual only — select a window for live capture", None)
+        prompt = "Select the game window for automatic tracking" if self._require_capture else "Manual only — select a window for live capture"
+        self.target_windows.addItem(prompt, None)
         try:
             for target in self._live.windows():
                 self.target_windows.addItem(f"{target.title} · PID {target.pid} · HWND 0x{target.hwnd:X}", target)
@@ -506,6 +512,8 @@ class ManualMvpWindow(QWidget):
         can_start = self._audit_worker is None or (
             not self._close_requested and not self._audit_busy() and snapshot.audit_status in ("READY", "COMMITTED")
         )
+        if self._require_capture:
+            can_start = can_start and self.target_windows.currentData() is not None
         can_edit = self._audit_worker is None or self._audit_can_edit()
         self.start_button.setEnabled(not active and can_start)
         self.end_button.setEnabled(active and can_edit)
@@ -515,7 +523,10 @@ class ManualMvpWindow(QWidget):
             self.target_windows.setEnabled(not active)
             self.refresh_windows_button.setEnabled(not active)
             if self._audit_worker is not None:
-                self.capture_status.setText(snapshot.capture_detail or snapshot.capture_status)
+                if self._require_capture and not active and not snapshot.capture_status:
+                    self.capture_status.setText("Select the game window, then click Start to track plays automatically.")
+                else:
+                    self.capture_status.setText(snapshot.capture_detail or snapshot.capture_status)
                 if snapshot.capture_status == "WINDOW_OCCLUDED" and running:
                     now = monotonic_ns()
                     if now >= self._next_dock_check_ns:

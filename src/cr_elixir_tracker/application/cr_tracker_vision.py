@@ -1,4 +1,4 @@
-"""Turn KataCR deployment cues and nearby units into opponent play evidence."""
+"""Turn CRTracker deployment cues and nearby units into opponent play evidence."""
 
 from dataclasses import asdict, dataclass
 from math import hypot
@@ -6,7 +6,7 @@ from time import monotonic_ns
 
 from cr_elixir_tracker.vision.models import VisionOutput
 from cr_elixir_tracker.vision.profiles import Rect
-from .katacr_detector import Unit
+from .cr_tracker_detector import Unit
 
 
 CARD_BY_UNIT = {
@@ -69,7 +69,7 @@ class _GoblinEvidence:
     sightings: int = 1
 
 
-class KataCRPipeline:
+class CRTrackerPipeline:
     def __init__(self, profile, detect, *, enabled_cards=None):
         self.profile = profile
         self.detect = detect
@@ -207,7 +207,7 @@ class KataCRPipeline:
             cue.emitted = True
             self._next_id += 1
             outputs.append(VisionOutput(
-                frame_id=frame.frame_id, candidate_id=f"katacr-{self._next_id}",
+                frame_id=frame.frame_id, candidate_id=f"cr-tracker-{self._next_id}",
                 session_id=frame.session_id, generation=frame.generation,
                 source_sequence=frame.source_sequence, profile_id=frame.profile_id,
                 first_observed_at_monotonic_ns=cue.first_ns,

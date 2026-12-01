@@ -18,7 +18,7 @@ from cr_elixir_tracker.vision.pipeline import PipelineConfig, VisionPipeline
 from cr_elixir_tracker.vision.profiles import Rect, VisionProfile
 from cr_elixir_tracker.vision.recognition import TemplateRecognizer
 from . import object_vision
-from .katacr_vision import KataCRPipeline
+from .cr_tracker_vision import CRTrackerPipeline
 from .object_vision import ObjectVisionPipeline
 
 
@@ -185,7 +185,7 @@ class LiveVision:
             if not is_object and any(_near_recent(onset, location, previous, xy) for previous, xy in self._recent):
                 continue
             group = next((g for g in self._groups if g.accepts(
-                output, location, isinstance(self.pipeline, (ObjectVisionPipeline, KataCRPipeline)))), None)
+                output, location, isinstance(self.pipeline, (ObjectVisionPipeline, CRTrackerPipeline)))), None)
             if group is None:
                 group = _Group()
                 self._groups.append(group)

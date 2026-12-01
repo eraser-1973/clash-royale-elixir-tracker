@@ -16,6 +16,9 @@ dependencies = [
 manual-mvp = [
     "PySide6>=6.8,<6.10",
 ]
+model = [
+    "ultralytics==8.3.90",
+]
 dev = [
     "pytest>=8.3,<9",
 ]
@@ -27,7 +30,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-katacr = ["LICENSE"]
+cr_tracker = ["LICENSE"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

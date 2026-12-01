@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 import cr_elixir_tracker.application.runtime_coordinator as coordinator
-from cr_elixir_tracker.application.katacr_vision import KataCRPipeline, Unit
+from cr_elixir_tracker.application.cr_tracker_vision import CRTrackerPipeline, Unit
 from cr_elixir_tracker.application.live_vision import PROFILES, LiveVision, audit_vision_config
 from cr_elixir_tracker.capture.client import ClientFrame
 from cr_elixir_tracker.application.runtime_coordinator import CommandContext, RuntimeCoordinator
@@ -36,7 +36,7 @@ def test_windows_data_location_and_actual_vision_assets_freeze(tmp_path, monkeyp
         assert reader.recovery().issue_codes == frozenset()
 
 
-def test_audit_freezes_selected_katacr_deck_and_keeps_legacy_sessions(tmp_path):
+def test_audit_freezes_selected_cr_tracker_deck_and_keeps_legacy_sessions(tmp_path):
     path = tmp_path / "tracker.sqlite3"
     with open_mvp_audit(path, CONFIG) as audit:
         runtime = RuntimeCoordinator(audit, clock=lambda: 100)
@@ -58,7 +58,7 @@ def test_audit_freezes_selected_katacr_deck_and_keeps_legacy_sessions(tmp_path):
         tower = Unit("inferno-tower", 1, .9, (408, 178, 466, 252))
         hits = iter([(), (left_clock,), (left_clock, knight), (left_clock, knight),
                      (right_clock,), (right_clock, tower), (right_clock,), (right_clock, tower)])
-        pipeline = KataCRPipeline(PROFILES[675, 1200], lambda _: next(hits, ()), enabled_cards=enabled)
+        pipeline = CRTrackerPipeline(PROFILES[675, 1200], lambda _: next(hits, ()), enabled_cards=enabled)
         live = LiveVision(pipeline, str(session.session_id), 1, now[0])
         image = np.zeros((1200, 675, 3), np.uint8)
         for index in range(16):
@@ -73,7 +73,7 @@ def test_audit_freezes_selected_katacr_deck_and_keeps_legacy_sessions(tmp_path):
         assert snapshot.estimated_elixir == expected
         end = runtime.end_session(session.session_id, 1)
         frozen = audit.db.load_frozen_config(session.session_id, 1, "card_catalog")
-        assert frozen["config_version"] == frozen["config_id"] == "manual-mvp-katacr-cards-v1"
+        assert frozen["config_version"] == frozen["config_id"] == "manual-mvp-cr-tracker-cards-v1"
         assert audit.replay(original.session_id, 1, 4, 100).elixir.physical_display_elixir == 5
         replay = audit.replay(session.session_id, 1, end.audit_revision, now[0])
         assert replay.elixir.physical_display_elixir == expected

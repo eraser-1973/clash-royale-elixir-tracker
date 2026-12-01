@@ -1,4 +1,15 @@
-from ultralytics.utils.plotting import threaded, np, torch, math, cv2, Annotator, Path, ops, colors, contextlib
+import contextlib
+import math
+from pathlib import Path
+import time
+
+import cv2
+import numpy as np
+import torch
+import torchvision
+from ultralytics.utils import LOGGER, ops, threaded
+from ultralytics.utils.ops import nms_rotated, xywh2xyxy
+from ultralytics.utils.plotting import Annotator, colors
 @threaded
 def plot_images(
     images,
@@ -90,7 +101,6 @@ def plot_images(
     if on_plot:
         on_plot(fname)
 
-from ultralytics.utils.ops import xywh2xyxy, torch, xywh2xyxy, time, nms_rotated, torchvision, LOGGER
 def non_max_suppression(
   prediction,
   conf_thres=0.25,
