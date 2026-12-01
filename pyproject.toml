@@ -13,6 +13,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+manual-mvp = [
+    "PySide6>=6.8,<6.10",
+]
 dev = [
     "pytest>=8.3,<9",
 ]

@@ -206,6 +206,11 @@ class RecognitionResult:
 class VisionOutput:
     """Final Vision observation for an external application adapter."""
 
+    @property
+    def insufficient_patch_quality(self) -> bool:
+        return (self.predicted_card_id is None and
+                self.diagnostics.get("recognition", {}).get("reason") == "insufficient_patch_quality")
+
     frame_id: str
     candidate_id: str
     session_id: str | None

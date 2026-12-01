@@ -152,6 +152,10 @@ class TemplateRecognizer:
         self._card_ids = tuple(sorted(ids))
         self._templates = tuple(sorted(templates, key=lambda item: (item[0], item[1])))
 
+    def template_images(self):
+        """Return verified pixels detached from the classifier's internal arrays."""
+        return tuple((card, path, pixels.copy()) for card, path, pixels in self._templates)
+
     @classmethod
     def load(
         cls, manifest: Mapping[str, object], asset_root: str | Path, *,

@@ -1,0 +1,464 @@
+{
+  "schema_version": 1,
+  "config_version": "mvp-provisional-v1",
+  "canonical_size": {
+    "width": 32,
+    "height": 32
+  },
+  "match_method": "TM_CCOEFF_NORMED",
+  "usage": "PROVISIONAL_DEVELOPMENT_ONLY",
+  "transform": "BGR-to-gray; whole primary crop resized to 32 x 32 with INTER_AREA; PNG",
+  "opencv_version": "4.14.0",
+  "source_video_sha256": "04dfc1ed28f25cb6d63d977532436b98f0d05cf5017ba9ce78c4b5399060ce05",
+  "geometry_reference": {
+    "path": "C:\\Users\\yurui\\Videos\\Captures\\royale-pilot-20261016\\roi_config.json",
+    "sha256": "9475d069ce0b8ee78949b25f3f7436947f4a36c7384bc7ddef65bee6e88f1717",
+    "stage2_a_metadata_sha256": "e9e42437f677998566ede78014792d24171b417917535713bc52e4fff64aee3c",
+    "game_original_xyxy": [
+      623,
+      0,
+      1298,
+      1200
+    ],
+    "opponent_half_local_xywh": [
+      45,
+      105,
+      585,
+      425
+    ]
+  },
+  "cards": [
+    {
+      "card_id": "baby_dragon",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "baby_dragon/R01.png",
+          "sha256": "b7ed9315a3137f13fbce9ec50eaa7906d7c3bc18db850d969d3e9ac21662570d",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R01",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1136,
+          "source_pts_ticks": 1155989,
+          "source_pts_s": "38.532966667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R01\\primary_f1136_crop.png",
+          "source_sha256": "6dde40d462484f0b7a3b21dc3905036e7d6bba51361f62d02d77b57dd41ac847",
+          "source_stage2_a_relative_path": "candidates/baby_dragon/R01/primary_f1136_crop.png"
+        },
+        {
+          "path": "baby_dragon/R20.png",
+          "sha256": "7348076f7eeb478386a75a8b5234c15edf1a58021ad87e2cd704ff96573ba693",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R20",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 4770,
+          "source_pts_ticks": 4806451,
+          "source_pts_s": "160.215033333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R20\\primary_f4770_crop.png",
+          "source_sha256": "42346fd6edf96d4950d0f3ea2b779d265f6e97d4fca66006b5276dbe17c6dfbd",
+          "source_stage2_a_relative_path": "candidates/baby_dragon/R20/primary_f4770_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "bomber",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "bomber/R06.png",
+          "sha256": "9961dd3f80e931f8dc05c1643df99bdb4cc764e6306493e8af7a2bffc9cb696c",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R06",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1980,
+          "source_pts_ticks": 2001980,
+          "source_pts_s": "66.732666667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R06\\primary_f1980_crop.png",
+          "source_sha256": "7ee748c230890a21bc2287edccb957ecdf91e1f72fb51237351de04a517d3bc4",
+          "source_stage2_a_relative_path": "candidates/bomber/R06/primary_f1980_crop.png"
+        },
+        {
+          "path": "bomber/R11.png",
+          "sha256": "3cc11815abe560cb7bcd286b2c1c92b95dcdbef1590312477c2ebdf95292ff7f",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R11",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 3258,
+          "source_pts_ticks": 3288467,
+          "source_pts_s": "109.615566667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R11\\primary_f3258_crop.png",
+          "source_sha256": "062b265216c49ab6a03ecc24bfab5e1bb292c61034409ceda5598ef7632c23fd",
+          "source_stage2_a_relative_path": "candidates/bomber/R11/primary_f3258_crop.png"
+        },
+        {
+          "path": "bomber/R17.png",
+          "sha256": "0fcb7b26b4cccbed0f713b0958f8f31e9c60bcd69545f8661ee2ea9482c2bf4f",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R17",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 4440,
+          "source_pts_ticks": 4474954,
+          "source_pts_s": "149.165133333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R17\\primary_f4440_crop.png",
+          "source_sha256": "04727ab7182a9d8d293a6a24f9e0fbd394d1f25a02ce4f4f1ae3ac28b737366f",
+          "source_stage2_a_relative_path": "candidates/bomber/R17/primary_f4440_crop.png"
+        },
+        {
+          "path": "bomber/R22.png",
+          "sha256": "a726904ded8b101b546ee7b40b8a25603cd2a8145d8e3a2b33db34f0a6048d6f",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R22",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 5130,
+          "source_pts_ticks": 5168947,
+          "source_pts_s": "172.298233333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R22\\primary_f5130_crop.png",
+          "source_sha256": "1f1b1049b464fc02e3f897e99dcd2de6f7c08ac4705391ff9780f1b7dab2e901",
+          "source_stage2_a_relative_path": "candidates/bomber/R22/primary_f5130_crop.png"
+        },
+        {
+          "path": "bomber/R28.png",
+          "sha256": "13aa1b375ca3eccd520666e871167ae6fd8b8ee17b5f477a5e5171b7be42fcf9",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R28",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 5766,
+          "source_pts_ticks": 5807940,
+          "source_pts_s": "193.598000000",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R28\\primary_f5766_crop.png",
+          "source_sha256": "021181da3ac28b755d95f979dad94b30f173eb5325424fa6da9935ce0ce75345",
+          "source_stage2_a_relative_path": "candidates/bomber/R28/primary_f5766_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "cannon",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "cannon/R09.png",
+          "sha256": "7d9943d5b6c3ecfb84e2ce2dbee48e27302c85bcc3ce0477d834eb820de86729",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R09",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 2772,
+          "source_pts_ticks": 2799471,
+          "source_pts_s": "93.315700000",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R09\\primary_f2772_crop.png",
+          "source_sha256": "04cea531b1a5410468cab6e2849bce15cb225ebf57cc7ad9bece1c11df1dbb95",
+          "source_stage2_a_relative_path": "candidates/cannon/R09/primary_f2772_crop.png"
+        },
+        {
+          "path": "cannon/R15.png",
+          "sha256": "3fccd9a046932bce329d9a69f23be41a5dd8d75db5118fc94bd2b3b5a1d75a90",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R15",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 3942,
+          "source_pts_ticks": 3974959,
+          "source_pts_s": "132.498633333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R15\\primary_f3942_crop.png",
+          "source_sha256": "ae96ef467580b20cc2b3d4f9ffe12263999f0a23e8a6cd286d13ae5f68f3cec2",
+          "source_stage2_a_relative_path": "candidates/cannon/R15/primary_f3942_crop.png"
+        },
+        {
+          "path": "cannon/R23.png",
+          "sha256": "b92e00ae7efdbc96ef4c87f36fda9d8b9bea5edd7e61bde49a8c082ab5a8226a",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R23",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 5328,
+          "source_pts_ticks": 5367445,
+          "source_pts_s": "178.914833333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R23\\primary_f5328_crop.png",
+          "source_sha256": "e156c57379b1d9c31fc297946841a6e7c3f35f6f5c7001c709e1f0da1176ec61",
+          "source_stage2_a_relative_path": "candidates/cannon/R23/primary_f5328_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "giant",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "giant/R21.png",
+          "sha256": "42f041489939463b94dd0b9bac6f28b477997086b3926ea71b80212a8e74aabb",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R21",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 5016,
+          "source_pts_ticks": 5053448,
+          "source_pts_s": "168.448266667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R21\\primary_f5016_crop.png",
+          "source_sha256": "4cd25d0bd723d190741765208a75320659742703f1c4cdae544345615be50b98",
+          "source_stage2_a_relative_path": "candidates/giant/R21/primary_f5016_crop.png"
+        },
+        {
+          "path": "giant/R27.png",
+          "sha256": "3e67bcc048c6b24e64ce4df2ee7fd56466952117084c261c369af3f129d4a520",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R27",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 5658,
+          "source_pts_ticks": 5698941,
+          "source_pts_s": "189.964700000",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R27\\primary_f5658_crop.png",
+          "source_sha256": "4d65e126078e98c08e4384b25f5a604a9252bacd183e689aa390b7f7dba66adc",
+          "source_stage2_a_relative_path": "candidates/giant/R27/primary_f5658_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "goblins",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "goblins/B01.png",
+          "sha256": "c870cf793f76e2a842f1f04c75d618d26a202d175bb78a213d8bfec7f255672b",
+          "status": "PROVISIONAL_CROSS_SIDE",
+          "source_candidate_id": "B01",
+          "source_side": "BOTTOM_BLUE",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1164,
+          "source_pts_ticks": 1183988,
+          "source_pts_s": "39.466266667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b0-review-2026-11-19-e75f9115\\evidence\\goblins\\BOTTOM_BLUE\\CONFIRMED\\B01\\primary_f1164_crop.png",
+          "source_sha256": "446326dc7dfa0195a7f82a020dac44cd366d01439bd45d2593a3c85762b1cd54",
+          "source_stage2_a_relative_path": "candidates/goblins/B01/primary_f1164_crop.png"
+        },
+        {
+          "path": "goblins/B06.png",
+          "sha256": "c5703859370790ce394fb6c30bf20ba00fff8f562997cc4b911b4efb1f6fda9c",
+          "status": "PROVISIONAL_CROSS_SIDE",
+          "source_candidate_id": "B06",
+          "source_side": "BOTTOM_BLUE",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1968,
+          "source_pts_ticks": 1989980,
+          "source_pts_s": "66.332666667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b0-review-2026-11-19-e75f9115\\evidence\\goblins\\BOTTOM_BLUE\\CONFIRMED\\B06\\primary_f1968_crop.png",
+          "source_sha256": "b1c6556f588d414684766cc4336290665341ff2ee0d063dcadd01567cbe95ec8",
+          "source_stage2_a_relative_path": "candidates/goblins/B06/primary_f1968_crop.png"
+        },
+        {
+          "path": "goblins/B13.png",
+          "sha256": "8ff6421a1e78fec4352eaf6bd3a6c6c9c1b09eb4b0b627507643a89ebafd3894",
+          "status": "PROVISIONAL_CROSS_SIDE",
+          "source_candidate_id": "B13",
+          "source_side": "BOTTOM_BLUE",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 3672,
+          "source_pts_ticks": 3704462,
+          "source_pts_s": "123.482066667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b0-review-2026-11-19-e75f9115\\evidence\\goblins\\BOTTOM_BLUE\\CONFIRMED\\B13\\primary_f3672_crop.png",
+          "source_sha256": "40459f72e0243522d74b740a1bcf03516f07b6548356dd87d446ac4c97c5b0ca",
+          "source_stage2_a_relative_path": "candidates/goblins/B13/primary_f3672_crop.png"
+        },
+        {
+          "path": "goblins/B24.png",
+          "sha256": "a01ad062d15808432793d3522777de37e2ffacd8713a530d520d351e556ab35d",
+          "status": "PROVISIONAL_CROSS_SIDE",
+          "source_candidate_id": "B24",
+          "source_side": "BOTTOM_BLUE",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 5760,
+          "source_pts_ticks": 5801940,
+          "source_pts_s": "193.398000000",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b0-review-2026-11-19-e75f9115\\evidence\\goblins\\BOTTOM_BLUE\\CONFIRMED\\B24\\primary_f5760_crop.png",
+          "source_sha256": "9fcd84bc2f18f7b200d19b0f15ef132ccb5af40fbb6a94db8017bc91c6711efe",
+          "source_stage2_a_relative_path": "candidates/goblins/B24/primary_f5760_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "mini_pekka",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "mini_pekka/R04.png",
+          "sha256": "4c481fb708520dff09a1361ff4be42f9ab2de1c5e5519a16f47159b710de22b9",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R04",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1680,
+          "source_pts_ticks": 1700483,
+          "source_pts_s": "56.682766667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R04\\primary_f1680_crop.png",
+          "source_sha256": "a09c0b809e0246773ba910718898d181e2cdecf02630515b346c4e76a0a322b5",
+          "source_stage2_a_relative_path": "candidates/mini_pekka/R04/primary_f1680_crop.png"
+        },
+        {
+          "path": "mini_pekka/R10.png",
+          "sha256": "cc78595184f8f7c44c9fa38d7d1a9eeebfbf5488f55b0ed7125a4363d8fe7f33",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R10",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 3150,
+          "source_pts_ticks": 3179968,
+          "source_pts_s": "105.998933333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R10\\primary_f3150_crop.png",
+          "source_sha256": "d9c5df4494203fd88c0a264822c1a1e73b410ba06aff22c50942aead79c6c4f5",
+          "source_stage2_a_relative_path": "candidates/mini_pekka/R10/primary_f3150_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "minions",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "minions/R05.png",
+          "sha256": "13d263338839367bc2378727dc8ef1b48bbbbcb017eb79f63c1d1cbcdcb159f5",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R05",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1836,
+          "source_pts_ticks": 1857481,
+          "source_pts_s": "61.916033333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R05\\primary_f1836_crop.png",
+          "source_sha256": "bbeabe3950764d139da381b22842585ba19bc9bddb1feedc5bbdfcac362e0433",
+          "source_stage2_a_relative_path": "candidates/minions/R05/primary_f1836_crop.png"
+        },
+        {
+          "path": "minions/R13.png",
+          "sha256": "8f9fae2c7cc92c51300d64cd0f854254dfa8b9a0c7a628bcde845334330b52f0",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R13",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 3630,
+          "source_pts_ticks": 3662463,
+          "source_pts_s": "122.082100000",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R13\\primary_f3630_crop.png",
+          "source_sha256": "ece168b0f529424943458d9c2d97a0f4163158b6f49d4f950833ece1b27446be",
+          "source_stage2_a_relative_path": "candidates/minions/R13/primary_f3630_crop.png"
+        },
+        {
+          "path": "minions/R19.png",
+          "sha256": "deb540c29cdc098b7b98034a817219d7c428ed60424fb0791fb881bafc8c4ec6",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R19",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 4638,
+          "source_pts_ticks": 4673952,
+          "source_pts_s": "155.798400000",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R19\\primary_f4638_crop.png",
+          "source_sha256": "d1ef7bf9479588e6c178927ece7fa63ae88fb4984d4b6fe6b6a39eebcb115e30",
+          "source_stage2_a_relative_path": "candidates/minions/R19/primary_f4638_crop.png"
+        }
+      ]
+    },
+    {
+      "card_id": "musketeer",
+      "enabled": true,
+      "templates": [
+        {
+          "path": "musketeer/R03.png",
+          "sha256": "f8dd069b500489a67d979043d1c0c1fac93ce245a87bc0335eb22444f5a8d5fa",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R03",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 1482,
+          "source_pts_ticks": 1501985,
+          "source_pts_s": "50.066166667",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R03\\primary_f1482_crop.png",
+          "source_sha256": "8fc90b5e628e897f89ee68c8948c83dad52e320f50500a16e78d485cb271403d",
+          "source_stage2_a_relative_path": "candidates/musketeer/R03/primary_f1482_crop.png"
+        },
+        {
+          "path": "musketeer/R08.png",
+          "sha256": "71d993b9b3b68f9f377d022fedc646dddc87af59ac5545b9cd2cee3459049ab1",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R08",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 2556,
+          "source_pts_ticks": 2581474,
+          "source_pts_s": "86.049133333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R08\\primary_f2556_crop.png",
+          "source_sha256": "febdf558ffbbb9d7d162d0978e5a834ebe1f0b871c21842f53b4c40afd1fd2c1",
+          "source_stage2_a_relative_path": "candidates/musketeer/R08/primary_f2556_crop.png"
+        },
+        {
+          "path": "musketeer/R16.png",
+          "sha256": "1eb34dc49a198047373d310403b427e2ce1062463080a6504cbfd566a06c0148",
+          "status": "PROVISIONAL",
+          "source_candidate_id": "R16",
+          "source_side": "TOP_RED",
+          "source_status": "CONFIRMED",
+          "source_frame_role": "primary",
+          "source_asset_kind": "crop",
+          "source_frame_index": 4302,
+          "source_pts_ticks": 4336456,
+          "source_pts_s": "144.548533333",
+          "source_file_path": "C:\\Users\\yurui\\Videos\\Captures\\mvp-stage2-b1-owner-review-2026-11-19\\images\\R16\\primary_f4302_crop.png",
+          "source_sha256": "66998be668ee995d73b1ebb4a0eee7a8ab325ee5efc55d49e6264b612b88d05a",
+          "source_stage2_a_relative_path": "candidates/musketeer/R16/primary_f4302_crop.png"
+        }
+      ]
+    }
+  ]
+}
