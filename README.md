@@ -15,22 +15,20 @@ Automatically estimate the opponent's Elixir from a Clash Royale game window on 
 
 ## Start automatic tracking
 
-1. Install Python 3.12 or 3.13 on Windows. From the repository root, install the desktop and model dependencies.
+1. Install Python 3.12 or 3.13 on Windows. From the repository root, create an environment and install the application dependencies. The two detector checkpoints are included in `models/`.
 
    ```powershell
-   python -m pip install -e ".[manual-mvp,model]"
-   New-Item -ItemType Directory -Force models
+   python -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -e ".[manual-mvp,model]"
    ```
 
-2. Download [detector1_v0.7.13.pt](https://drive.google.com/file/d/1DMD-EYXa1qn8lN4JjPQ7UIuOMwaqS5w_/view?usp=drive_link) and [detector2_v0.7.13.pt](https://drive.google.com/file/d/1yEq-6liLhs_pUfipJM1E-tMj6l4FSbxD/view?usp=drive_link) and place both files under `models/`. Keep the filenames shown above.
-
-3. Open the game client in a supported window size, **675 × 1200** or **1920 × 1200** with the game centered in the letterbox. Start cr-tracker from the repository root.
+2. Open the game client at **675 × 1200**, or at **1920 × 1200** with the game centered in the letterbox. Double-click `Launch-Eight-Card.cmd` or run it from PowerShell.
 
    ```powershell
-   python -m cr_elixir_tracker
+   .\Launch-Eight-Card.cmd
    ```
 
-4. Select the game window, click **Start** at match opening, and keep the game visible. Recognized plays appear in the timeline and update the estimate automatically. The card buttons and review controls let you correct missed or uncertain detections.
+3. Select the game window, click **Start** at match opening, and keep the game visible. Recognized plays appear in the timeline and update the estimate automatically. The card buttons and review controls let you correct missed or uncertain detections.
 
 The default startup loads both weight files and checks their SHA-256 checksums and class coverage. Pass `--model-dir "D:\path\to\weights"` if you keep them outside `models/`. Deployment timing is estimated from visible cues, and match time starts when you click **Start**.
 
