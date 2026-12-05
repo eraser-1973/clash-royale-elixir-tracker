@@ -1,44 +1,34 @@
-# cr-tracker
+# CR Tracker
 
-Automatically estimate the opponent's Elixir from a Clash Royale game window on Windows. Select the game window and start at the beginning of a controlled match. cr-tracker detects opponent deployments, charges the card cost once per recognized play, and shows the running estimate and play history.
+CR Tracker estimates the opponent's elixir in controlled Clash Royale matches on Windows. It detects plays from the game window and displays the estimated balance alongside a timeline that you can review and correct.
 
-| Supported cards | Elixir cost |
-| --- | ---: |
-| Giant | 5 |
-| Minions | 3 |
-| Baby Dragon | 4 |
-| Knight | 3 |
-| Musketeer | 4 |
-| Inferno Tower | 5 |
-| Bomber | 2 |
-| Mini P.E.K.K.A | 4 |
+## Set up on Windows
 
-## Start automatic tracking
+Download and extract the repository, or clone it. Keep the `configs/` and `models/` folders beside `Launch-Eight-Card.cmd`. Both detector files are included in `models/`:
 
-1. Install Python 3.12 or 3.13 on Windows. From the repository root, create an environment and install the application dependencies. The two detector checkpoints are included in `models/`.
+- `cr-tracker-detector-1.pt`
+- `cr-tracker-detector-2.pt`
 
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\python.exe -m pip install -e ".[manual-mvp,model]"
-   ```
-
-2. Open the game client at **675 × 1200**, or at **1920 × 1200** with the game centered in the letterbox. Double-click `Launch-Eight-Card.cmd` or run it from PowerShell.
-
-   ```powershell
-   .\Launch-Eight-Card.cmd
-   ```
-
-3. Select the game window, click **Start** at match opening, and keep the game visible. Recognized plays appear in the timeline and update the estimate automatically. The card buttons and review controls let you correct missed or uncertain detections.
-
-The default startup loads both weight files and checks their SHA-256 checksums and class coverage. Pass `--model-dir "D:\path\to\weights"` if you keep them outside `models/`. Deployment timing is estimated from visible cues, and match time starts when you click **Start**.
-
-## Development
+Install Python 3.12 or 3.13. Open PowerShell in the project folder and run the following once:
 
 ```powershell
-python -m pip install -e ".[manual-mvp,model,dev]"
-python -m pytest -q
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[manual-mvp,model]"
 ```
 
-- [Eight-card configuration](configs/cards.eight-card.yaml)
-- [Model loading and inference](src/cr_elixir_tracker/application/cr_tracker_detector.py)
-- [Deployment association](src/cr_elixir_tracker/application/cr_tracker_vision.py)
+## Track a match
+
+1. Open the game in a 675 × 1200 window or centered in a 1920 × 1200 window with dark side bars.
+2. Double-click `Launch-Eight-Card.cmd`, select the game window and click **Start** when the match opens. Keep the game visible.
+3. Follow the estimated balance and play history in the side panel. Use the card buttons and review controls to correct the timeline.
+
+The tracker uses the first visible deployment cue to estimate play time. It supports Giant, Minions, Baby Dragon, Knight, Musketeer, Inferno Tower, Bomber and Mini P.E.K.K.A. The [deck configuration](configs/cards.eight-card.yaml) lists their costs.
+
+If you store the bundled detectors elsewhere, start the app from the project folder with `.\.venv\Scripts\python.exe -m cr_elixir_tracker --model-dir "D:\models"`. Startup verifies both files against their expected SHA-256 checksums.
+
+## Run the tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[manual-mvp,model,dev]"
+.\.venv\Scripts\python.exe -m pytest -q
+```

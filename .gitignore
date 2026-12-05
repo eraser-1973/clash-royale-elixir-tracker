@@ -8,5 +8,5 @@ build/
 dist/
 .venv/
 /models/*.pt
-!/models/detector1_v0.7.13.pt
-!/models/detector2_v0.7.13.pt
+!/models/cr-tracker-detector-1.pt
+!/models/cr-tracker-detector-2.pt

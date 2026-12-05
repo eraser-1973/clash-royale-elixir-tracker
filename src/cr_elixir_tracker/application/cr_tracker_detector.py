@@ -8,8 +8,8 @@ import numpy as np
 
 
 WEIGHTS = {
-    "detector1_v0.7.13.pt": "72707f7af25a6b95e9dc8c3dbbf317cc727dbc5d7b457dae64b5c32e9a7024f2",
-    "detector2_v0.7.13.pt": "613062634618679418ef238acb6077c7357dfafde32b4f6078dde346f73d865a",
+    "cr-tracker-detector-1.pt": "ae6abfede2a2d00da3b08d61d5ac6b20a017c43d0c400fade3f3e6a16a657652",
+    "cr-tracker-detector-2.pt": "c1ab2d07bd96ddb6cf8f3ba14418273af0c82ade88878d3dc5e0ed1c90a314e6",
 }
 
 
@@ -35,7 +35,6 @@ class CRTrackerDetector:
 
         import torch
         from ultralytics import YOLO
-        from ultralytics.nn.tasks import temporary_modules
         from torchvision.ops import nms
         from cr_tracker.yolov8.custom_predict import CRDetectionPredictor
 
@@ -50,13 +49,7 @@ class CRTrackerDetector:
         self.nms = nms
         self.allowed_labels = allowed_labels
         self.device = "0" if torch.cuda.is_available() else "cpu"
-        # The published checkpoints serialize Python classes under the original package.
-        original_package = "kata" + "cr"
-        with temporary_modules({
-            original_package: "cr_tracker",
-            f"{original_package}.yolov8.custom_model": "cr_tracker.yolov8.custom_model",
-        }):
-            self.models = [InferenceYOLO(str(path), task="detect") for path in paths]
+        self.models = [InferenceYOLO(str(path), task="detect") for path in paths]
 
     def __call__(self, image: np.ndarray) -> tuple[Unit, ...]:
         predictions = [

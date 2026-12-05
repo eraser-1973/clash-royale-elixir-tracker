@@ -10,7 +10,7 @@ def test_default_cli_requires_model_weights(tmp_path, monkeypatch, capsys):
     configs = Path(__file__).resolve().parents[3] / "configs"
     assert main(["--config-dir", str(configs)]) == 2
     error = capsys.readouterr().err
-    assert "detector1_v0.7.13.pt" in error
+    assert "cr-tracker-detector-1.pt" in error
     assert "--model-dir" in error
 
 
